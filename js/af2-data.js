@@ -27,8 +27,8 @@ var AF2 = {
 // ── État applicatif ────────────────────────────────────────────────
 var S = {
   mode: 'sp',            // 'sp' | 'demo'
-  user: null,            // {name, email, role}
-  users: [],             // [{id, name, email, role, initials}]
+  user: null,
+  users: [],
   risks: [],
   processes: [],
   plan: [],
@@ -49,6 +49,8 @@ function jparse(s, fb) {
   try { return JSON.parse(s); } catch (e) { return fb; }
 }
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function initials(n) { return (n || '?').split(/[\s.]+/).filter(Boolean).map(function (w) { return w[0]; }).join('').toUpperCase().slice(0, 2); }
+function today() { return new Date().toISOString().slice(0, 10); }
 function emptyAuditData() {
   return {
     steps: AF2.STEPS.map(function () { return { status: 'todo', docs: [], review: { comment: '', by: '', date: '', validated: false } }; }),
@@ -69,7 +71,7 @@ function normAuditData(d) {
   return d;
 }
 
-// ── Schémas SharePoint V2 (JSON en texte multi-lignes) ─────────────
+// ── Schémas SharePoint V2 ──────────────────────────────────────────
 var ML = { allowMultipleLines: true, textType: 'plain', linesForEditing: 6 };
 var AF2_SCHEMAS = {
   AF2_Processes: [
@@ -101,17 +103,17 @@ var AF2_SCHEMAS = {
   AF2_Config: [{ name: 'af_id', text: {} }, { name: 'value_json', text: ML }]
 };
 
-// Mappers objet ⇄ champs SharePoint
+function t250(s) { return (s || '').slice(0, 250); }
 var MAP = {
   processes: {
     list: 'AF2_Processes',
-    to: function (p) { return { Title: (p.name || '').slice(0, 250), domain: p.domain || '', proc_name: p.name, archived: p.archived ? 'true' : 'false' }; },
+    to: function (p) { return { Title: t250(p.name), domain: p.domain || '', proc_name: p.name, archived: p.archived ? 'true' : 'false' }; },
     from: function (f) { return { id: f.af_id, domain: f.domain || '', name: f.proc_name || f.Title || '', archived: f.archived === 'true' }; }
   },
   risks: {
     list: 'AF2_Risks',
     to: function (r) {
-      return { Title: (r.title || '').slice(0, 250), urd_ref: r.ref || '', risk_title: r.title, description: r.description || '',
+      return { Title: t250(r.title), urd_ref: r.ref || '', risk_title: r.title, description: r.description || '',
         risk_owner: r.owner || '', gross_prob: r.gross.p || null, gross_impact: r.gross.i || null,
         net_prob: r.net.p || null, net_impact: r.net.i || null,
         process_ids_json: JSON.stringify(r.processIds || []), comment: r.comment || '' };
@@ -126,7 +128,7 @@ var MAP = {
   plan: {
     list: 'AF2_AuditPlan',
     to: function (a) {
-      return { Title: (a.title || '').slice(0, 250), audit_type: a.type, audit_title: a.title, audit_year: a.year,
+      return { Title: t250(a.title), audit_type: a.type, audit_title: a.title, audit_year: a.year,
         auditors_json: JSON.stringify(a.auditors || []), process_ids_json: JSON.stringify(a.processIds || []),
         bu: a.bu || '', category: a.category || '', opinion: a.opinion || '', manual_status: a.manualStatus || '',
         v1_id: a.v1Id || '' };
@@ -141,7 +143,7 @@ var MAP = {
   actions: {
     list: 'AF2_Actions',
     to: function (a) {
-      return { Title: (a.title || '').slice(0, 250), action_text: a.title || '', owner: a.owner || '', due: a.due || '', action_status: a.status || 'open',
+      return { Title: t250(a.title), action_text: a.title || '', owner: a.owner || '', due: a.due || '', action_status: a.status || 'open',
         audit_id: a.auditId || '', control_ids_json: JSON.stringify(a.controlIds || []),
         comment: a.comment || '', closed_at: a.closedAt || '', v1_id: a.v1Id || '' };
     },
@@ -155,14 +157,14 @@ var MAP = {
 };
 
 // ═══════════════════════════════════════════════════════════════════
-//  STORE — interface unique utilisée par les vues
+//  STORE
 // ═══════════════════════════════════════════════════════════════════
 var Store = {
   init: async function () {
     var demo = /[?&]demo=1/.test(location.search) || typeof AUDITFLOW_CONFIG === 'undefined' || typeof listItems !== 'function';
     S.mode = demo ? 'demo' : 'sp';
     if (S.mode === 'sp') {
-      Object.assign(LIST_SCHEMAS, AF2_SCHEMAS);   // getListId() créera les listes AF2_* à la volée
+      Object.assign(LIST_SCHEMAS, AF2_SCHEMAS);
       await Store._spIdentify();
       await Store._spLoad();
     } else {
@@ -170,10 +172,9 @@ var Store = {
     }
   },
 
-  // ── Identification (Graph /me + AF_Users) ──
+  // Même logique que la V1 : session Azure Static Web Apps, puis contrôle dans AF_Users
   _spIdentify: async function () {
-    // Même logique que la V1 (app.js) : session Azure Static Web Apps, puis contrôle dans AF_Users
-    var email = '', display = '';
+    var email = '';
     try {
       var res = await fetch('/.auth/me');
       var cp = res.ok ? (await res.json()).clientPrincipal : null;
@@ -181,7 +182,7 @@ var Store = {
     } catch (e) { /* hors SWA */ }
     if (!email) {
       var me = await graphCall('GET', '/me?$select=displayName,mail,userPrincipalName');
-      email = (me.mail || me.userPrincipalName || '').toLowerCase(); display = me.displayName || '';
+      email = (me.mail || me.userPrincipalName || '').toLowerCase();
     }
     var token = await getGraphToken();
     if (!token) throw new Error('Token Microsoft Graph indisponible. Rechargez la page.');
@@ -196,17 +197,17 @@ var Store = {
     var u = S.users.find(function (x) { return x.email === email; });
     if (!u) throw new Error('ACCESS_DENIED:' + email);
     S.user = u;
-    window.CU = { role: S.user.role, name: S.user.name, email: S.user.email };   // utilisé par spUpsert (blocage viewer)
+    window.CU = { role: S.user.role, name: S.user.name, email: S.user.email };
   },
 
   _spLoad: async function () {
-    var res = await Promise.all(['processes', 'risks', 'plan', 'actions'].map(function (k) {
+    var keys = ['processes', 'risks', 'plan', 'actions'];
+    var res = await Promise.all(keys.map(function (k) {
       return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); return []; });
     }));
-    ['processes', 'risks', 'plan', 'actions'].forEach(function (k, i) {
+    keys.forEach(function (k, i) {
       S[k] = res[i].map(function (r) { return MAP[k].from(r.fields); }).filter(function (x) { return x.id; });
     });
-    // Données d'audit : chargées toutes (nécessaires pour Risk Matrix et tableau de bord)
     var ad = [];
     try { ad = await listItems('AF2_AuditData'); } catch (e) { ad = []; }
     S.auditData = {};
@@ -217,7 +218,6 @@ var Store = {
     });
   },
 
-  // ── Mode démo ──
   _demoLoad: function () {
     var raw = jparse(localStorage.getItem('AF2_DEMO'), null);
     if (!raw) raw = demoSeed();
@@ -230,7 +230,6 @@ var Store = {
       plan: S.plan, actions: S.actions, auditData: S.auditData }));
   },
 
-  // ── Écritures ──
   save: async function (kind, obj) {
     var arr = S[kind];
     var i = arr.findIndex(function (x) { return x.id === obj.id; });
@@ -252,11 +251,9 @@ var Store = {
     if (S.mode === 'demo') return Store._demoPersist();
     await spUpsert('AF2_AuditData', id, { Title: id, steps_json: JSON.stringify(d.steps), controls_json: JSON.stringify(d.controls) });
   },
-  // Upload document → SharePoint /AuditFlow/Audits/{année}/{audit}/{nn étape}/
+  // Upload → SharePoint /AuditFlow/Audits/{année}/{mission}/{n - étape}/
   uploadDoc: async function (audit, stepIdx, file) {
-    if (S.mode === 'demo') {
-      return { id: uid('doc'), name: file.name, url: '', by: S.user.name, date: today() };
-    }
+    if (S.mode === 'demo') return { id: uid('doc'), name: file.name, url: '', by: S.user.name, date: today() };
     var folder = ['AuditFlow', 'Audits', String(audit.year), _slugifyForSharePoint(audit.title),
       (stepIdx + 1) + ' - ' + _slugifyForSharePoint(AF2.STEPS[stepIdx])];
     await _ensureFolderPath(folder);
@@ -270,14 +267,9 @@ var Store = {
   }
 };
 
-function initials(n) { return (n || '?').split(/[\s.]+/).filter(Boolean).map(function (w) { return w[0]; }).join('').toUpperCase().slice(0, 2); }
-function today() { return new Date().toISOString().slice(0, 10); }
-
 // ═══════════════════════════════════════════════════════════════════
-//  RÈGLES MÉTIER (calculées, jamais saisies)
+//  RÈGLES MÉTIER
 // ═══════════════════════════════════════════════════════════════════
-
-// Statut d'un audit à partir des 6 étapes
 function auditStatus(a) {
   if (a.type === 'Other') return a.manualStatus || 'todo';
   var d = S.auditData[a.id];
@@ -293,7 +285,7 @@ function opinionOf(k) { return AF2.OPINIONS.find(function (o) { return o.k === k
 function actionsForControl(ctrlId) {
   return S.actions.filter(function (a) { return (a.controlIds || []).indexOf(ctrlId) >= 0; });
 }
-// Couleur d'un contrôle : red = action ouverte · green = testé sans action ouverte · grey = non testé
+// red = action ouverte · green = testé sans action ouverte · grey = non testé
 function controlState(c) {
   var acts = actionsForControl(c.id);
   var open = acts.filter(function (a) { return a.status === 'open'; }).length;
@@ -303,8 +295,7 @@ function controlState(c) {
   return { state: state, open: open, total: acts.length, failNoAction: anyFail && !acts.length };
 }
 
-// Contrôles d'un risque : uniquement audits de type Process, dont un process est rattaché au risque
-// latestOnly = pour chaque process, ne garder que l'audit le plus récent
+// Contrôles d'un risque : uniquement audits Process rattachés à un process du risque
 function controlsForRisk(risk, latestOnly) {
   var procs = risk.processIds || [];
   var audits = S.plan.filter(function (a) {
@@ -339,8 +330,6 @@ function riskLevel(score) {
   if (score >= 4) return { k: 'mod', l: 'Modéré' };
   return { k: 'low', l: 'Faible' };
 }
-
-// Index global des contrôles (pour rattacher une action legacy)
 function allControls() {
   var out = [];
   S.plan.forEach(function (a) {
@@ -355,13 +344,11 @@ function findControl(id) { return allControls().find(function (x) { return x.con
 // ═══════════════════════════════════════════════════════════════════
 //  REPRISE V1 → V2 (lecture seule sur les listes AF_*)
 // ═══════════════════════════════════════════════════════════════════
-// Correspondance des 10 étapes V1 vers les 6 étapes V2
-//  V1: 0 Scope · 1 WP · 2 Kick Off · 3 ITW · 4 Flowcharts · 5 Testings · 6 Report · 7 Restitution · 8 Mgt Resp · 9 Exec
+// V1: 0 Scope · 1 WP · 2 Kick Off · 3 ITW · 4 Flowcharts · 5 Testings · 6 Report · 7 Restitution · 8 Mgt Resp · 9 Exec
 var V1_TO_V2_STEP = { 0: 0, 2: 0, 3: 1, 4: 1, 1: 2, 5: 3, 6: 4, 7: 4, 9: 4, 8: 5 };
 var V2_FROM_V1 = [[0, 2], [3, 4], [1], [5], [6, 7, 9], [8]];
 
 var Migration = {
-  // Lit la V1 et construit le jeu V2 sans rien écrire
   prepare: async function () {
     var L = async function (n) { try { return (await listItems(n)).map(function (r) { return r.fields; }); } catch (e) { return []; } };
     var v1 = {
@@ -378,30 +365,26 @@ var Migration = {
       unknownAud[code] = 1; return code;
     };
 
-    // Process
     v1.proc.forEach(function (f) {
       if (!f.af_id) return;
-      out.processes.push({ id: f.af_id, domain: f.dom || '', name: f.proc || f.Title || '', archived: !!f.archived });
+      out.processes.push({ id: f.af_id, domain: f.dom || '', name: f.proc || f.Title || '', archived: !!f.archived && f.archived !== 'false' });
     });
-    // Risques Groupe (niveau 'group') — la cotation V1 est reprise en NET (URD) ; le brut est à saisir
     var groupRisks = v1.risks.filter(function (f) { return f.af_id && (f.level || 'group') === 'group'; });
     groupRisks.forEach(function (f) {
       var p = AF2.PROB.indexOf(f.probability) + 1, i = AF2.IMPACT.indexOf(f.impact) + 1;
-      var procIds = v1.proc.filter(function (pf) { return jparse(pf.risk_refs_json, []).indexOf(f.af_id) >= 0; }).map(function (pf) { return pf.af_id; });
-      // Les risques opérationnels enfants rattachés à des process remontent au risque Groupe
+      var procIds = v1.proc.filter(function (pf) { return (jparse(pf.risk_refs_json, []) || []).indexOf(f.af_id) >= 0; }).map(function (pf) { return pf.af_id; });
       v1.risks.filter(function (c) { return c.parent_id === f.af_id; }).forEach(function (c) {
         v1.proc.forEach(function (pf) {
-          if (jparse(pf.risk_refs_json, []).indexOf(c.af_id) >= 0 && procIds.indexOf(pf.af_id) < 0) procIds.push(pf.af_id);
+          if ((jparse(pf.risk_refs_json, []) || []).indexOf(c.af_id) >= 0 && procIds.indexOf(pf.af_id) < 0) procIds.push(pf.af_id);
         });
       });
       out.risks.push({ id: f.af_id, ref: '', title: f.risk_title || f.Title || '', description: f.description || '',
         owner: '', gross: { p: 0, i: 0 }, net: { p: p > 0 ? p : 0, i: i > 0 ? i : 0 }, processIds: procIds, comment: '' });
     });
 
-    // Plan + données d'audit
     var dataById = {};
     v1.data.forEach(function (f) { if (f.af_id) dataById[f.af_id] = f; });
-    var findingCtrl = {};   // findingId -> [controlIds]
+    var findingCtrl = {};
     v1.plan.forEach(function (f) {
       if (!f.af_id) return;
       var df = dataById[f.af_id] || {};
@@ -411,11 +394,11 @@ var Migration = {
       var bu = [f.entite, (jparse(f.pays, []) || []).join(', ')].filter(Boolean).join(' – ');
       var a = { id: f.af_id, v1Id: f.af_id, type: AF2.TYPES.indexOf(f.type) >= 0 ? f.type : 'Other',
         title: f.titre || f.Title || '', year: parseInt(f.annee) || new Date().getFullYear(),
-        auditors: (jparse(f.auditeurs, []) || []).map(mapAuditor).filter(function (v, i, arr) { return arr.indexOf(v) === i; }), processIds: procIds, bu: bu, category: f.categorie || '',
+        auditors: (jparse(f.auditeurs, []) || []).map(mapAuditor).filter(function (v, i, arr) { return arr.indexOf(v) === i; }),
+        processIds: procIds, bu: bu, category: f.categorie || '',
         opinion: maturity && maturity.level ? maturity.level : '', manualStatus: '' };
-      // Statut V1 : "Clôturé" / "En cours|n" / step_num
       var statut = f.statut || 'Planifié', base = statut.split('|')[0];
-      var cur = statut.indexOf('|') > 0 ? parseInt(statut.split('|')[1]) : (f.step_num != null ? parseInt(f.step_num) : (base === 'En cours' ? 0 : -1));
+      var cur = statut.indexOf('|') > 0 ? parseInt(statut.split('|')[1]) : (f.step_num != null && f.step_num !== '' ? parseInt(f.step_num) : (base === 'En cours' ? 0 : -1));
       var closed = base === 'Clôturé' || base === 'Fait';
       if (a.type === 'Other') a.manualStatus = closed ? 'done' : (base === 'Planifié' ? 'todo' : 'wip');
       out.plan.push(a);
@@ -432,26 +415,24 @@ var Migration = {
         olds.forEach(function (o) {
           var ss = stepStates[o];
           if (ss && ss.status === 'reviewed') {
-            d.steps[i].review = { comment: (d.steps[i].review.comment || ''), by: ss.reviewedBy || '', date: (ss.reviewedAt || '').slice(0, 10), validated: true };
+            d.steps[i].review = { comment: d.steps[i].review.comment || '', by: ss.reviewedBy || '', date: (ss.reviewedAt || '').slice(0, 10), validated: true };
           }
         });
       });
-      // Documents
       (jparse(df.docs_json, []) || []).forEach(function (doc) {
         var s = V1_TO_V2_STEP[doc.step];
         if (s === undefined) s = 0;
         d.steps[s].docs.push({ id: doc.id || uid('doc'), name: doc.name, url: doc.url || '', itemId: doc.itemId || '',
           by: doc.uploadedBy || '', date: (doc.uploadedAt || '').slice(0, 10) });
       });
-      // Contrôles (audits Process : controls[4]) avec résultat de test
       var ctrls = (jparse(df.controls_json, {}) || {})[4] || [];
       ctrls.forEach(function (c, k) {
         var owner = typeof c.owner === 'object' && c.owner ? (c.owner.name || c.owner.email || '') : (c.owner || '');
-        d.controls.push({ id: c.id || uid('c'), code: c.code || ('C' + (k + 1)), desc: [c.name, c.description].filter(function (x) { return x && x !== 'Contrôle à décrire'; }).join(' — '),
+        d.controls.push({ id: c.id || uid('c'), code: c.code || ('C' + (k + 1)),
+          desc: [c.name, c.description].filter(function (x) { return x && x !== 'Contrôle à décrire'; }).join(' — '),
           owner: owner, tests: [{ id: uid('t'), code: 'T' + (k + 1), desc: c.testProcedure || c.testNature || '',
             result: c.finalized ? (c.result === 'pass' ? 'Pass' : (c.result === 'fail' ? 'Fail' : '')) : '' }] });
       });
-      // Audits BU : tests du work program BU → contrôles
       var wpb = jparse(df.work_program_bu_json, { processes: [] }) || { processes: [] };
       (wpb.processes || []).forEach(function (wpp) {
         (wpp.tests || []).forEach(function (t, k) {
@@ -462,7 +443,6 @@ var Migration = {
       });
       out.auditData[a.id] = d;
       (jparse(df.findings_json, []) || []).forEach(function (fd) { findingCtrl[fd.id] = fd.controlIds || []; });
-      // Actions issues des réponses management non encore poussées
       (jparse(df.mgt_resp_json, []) || []).forEach(function (mr) {
         if (mr.pushed) return;
         (mr.actions || []).forEach(function (ac) {
@@ -474,7 +454,6 @@ var Migration = {
       });
     });
 
-    // Actions V1
     var titleToId = {};
     out.plan.forEach(function (a) { titleToId[(a.title || '').toLowerCase()] = a.id; });
     v1.actions.forEach(function (f) {
@@ -513,7 +492,7 @@ var Migration = {
 };
 
 // ═══════════════════════════════════════════════════════════════════
-//  JEU DE DÉMONSTRATION (mode démo uniquement)
+//  JEU DE DÉMONSTRATION
 // ═══════════════════════════════════════════════════════════════════
 function demoSeed() {
   var users = [
