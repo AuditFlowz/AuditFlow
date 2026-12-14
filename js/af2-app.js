@@ -4,9 +4,9 @@
 var UI = {
   view: 'dashboard', auditId: null, step: 0,
   f: { year: String(new Date().getFullYear()), auditor: '' },
-  af: { status: 'open', source: '', audit: '', level: '', due: '', q: '' },
-  rm: { latest: true, open: {} },
-  rtab: 'risks', sel: {},
+  af: { status: 'open', source: '', audit: '', level: '', due: [], q: '' }, afdOpen: false,
+  rm: { latest: true, open: {}, filter: 'all', sel: '' },
+  rtab: 'chain', sel: {},
   migPrep: null
 };
 
@@ -69,27 +69,36 @@ function opts(arr, val, empty) {
 // ═══════════════════════════════════════════════════════════════════
 //  NAVIGATION
 // ═══════════════════════════════════════════════════════════════════
+var ICONS = {
+  dashboard: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
+  plan: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  risks: '<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  actions: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
+  report: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
+};
+function svgIcon(k) { return '<svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[k] || '') + '</svg>'; }
 var NAV = [
-  { sep: 'Audit' }, { k: 'dashboard', l: 'Tableau de bord', i: '◻' }, { k: 'plan', l: "Plan d'audit", i: '◆' }, { k: 'actions', l: "Plans d'action", i: '✦' },
-  { sep: 'Risques' }, { k: 'matrix', l: 'Risk Matrix', i: '▦' }, { k: 'risks', l: 'Environnement de risque', i: '△' },
-  { sep: 'Comité' }, { k: 'report', l: 'Reporting comité', i: '◔' },
-  { sep: 'Administration' }, { k: 'settings', l: 'Paramètres', i: '⚙' }
+  { k: 'dashboard', l: 'Tableau de bord' }, { k: 'plan', l: "Plan d'audit" }, { k: 'risks', l: 'Risques & contrôles' },
+  { k: 'actions', l: "Plans d'action" }, { k: 'report', l: 'Reporting comité' }, { k: 'settings', l: 'Paramètres', push: true }
 ];
 function renderNav() {
   $('nav').innerHTML = NAV.map(function (n) {
-    if (n.sep) return '<div class="ns">' + n.sep + '</div>';
     var act = UI.view === n.k || (UI.view === 'audit' && n.k === 'dashboard'), badge = '';
     if (n.k === 'actions') { var o = S.actions.filter(function (x) { return actionLate(x); }).length; if (o) badge = '<span class="nb" title="Actions en retard">' + o + '</span>'; }
-    return '<button type="button" class="nav' + (act ? ' active' : '') + '" data-nav="' + n.k + '"><span class="ni">' + n.i + '</span>' + n.l + badge + '</button>';
+    return '<button type="button" class="nav' + (act ? ' active' : '') + (n.push ? ' push' : '') + '" data-nav="' + n.k + '" title="' + esc(n.l) + '"' + (act ? ' aria-current="page"' : '') + '>' + svgIcon(n.k) + '<span class="nl">' + n.l + '</span>' + badge + '</button>';
   }).join('');
   $('me').innerHTML = '<span class="uav">' + esc(S.user.initials || initials(S.user.name)) + '</span><div class="me-t"><div class="un">' + esc(S.user.name) +
     '</div><div class="ur">' + esc(S.user.role) + (S.mode === 'demo' ? ' · démo' : '') + '</div></div>' +
     (S.mode === 'sp' ? '<button type="button" class="lb" data-act="logout" title="Se déconnecter">↗</button>' : '');
 }
-function go(view, extra) { UI.view = view; if (extra) Object.assign(UI, extra); render(); window.scrollTo(0, 0); }
+function go(view, extra) {
+  if (view === 'matrix') { view = 'risks'; UI.rtab = 'matrix'; }
+  UI.view = view; if (extra) Object.assign(UI, extra); render(); window.scrollTo(0, 0);
+}
 function render() {
   renderNav();
-  var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, matrix: vMatrix, risks: vRisks, report: vReport, settings: vSettings }[UI.view] || vDashboard;
+  var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, risks: vRisks, report: vReport, settings: vSettings }[UI.view] || vDashboard;
   $('vc').innerHTML = (S.mode === 'demo' ? '<div class="demo-bar">Mode démonstration — données fictives enregistrées uniquement dans ce navigateur</div>' : '') + v();
 }
 
@@ -108,6 +117,19 @@ function filteredAudits() {
     return (a.period || 'Q9').localeCompare(b.period || 'Q9') || a.title.localeCompare(b.title);
   });
 }
+function donut(title, segs, unit) {
+  var tot = segs.reduce(function (t, x) { return t + x.v; }, 0), C = 2 * Math.PI * 54, off = 0;
+  var arcs = tot ? segs.filter(function (x) { return x.v; }).map(function (x) {
+    var len = x.v / tot * C, r = '<circle cx="70" cy="70" r="54" fill="none" stroke="' + x.c + '" stroke-width="18" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) +
+      '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 70 70)"><title>' + esc(x.l) + ' : ' + x.v + '</title></circle>';
+    off += len; return r;
+  }).join('') : '';
+  var svg = '<svg viewBox="0 0 140 140" class="dn" role="img" aria-label="' + esc(title) + '"><circle cx="70" cy="70" r="54" fill="none" stroke="#EEF0F4" stroke-width="18"/>' + arcs +
+    '<text x="70" y="70" text-anchor="middle" class="dn-n">' + tot + '</text><text x="70" y="87" text-anchor="middle" class="dn-l">' + unit + '</text></svg>';
+  var leg = '<ul class="dnl">' + segs.map(function (x) {
+    return '<li><span class="sw" style="background:' + x.c + '"></span><span>' + esc(x.l) + '</span><b>' + x.v + '</b><span class="pc">' + (tot ? Math.round(x.v / tot * 100) : 0) + ' %</span></li>'; }).join('') + '</ul>';
+  return '<div class="card"><div class="ch"><h2>' + esc(title) + '</h2></div><div class="dnb">' + svg + leg + '</div></div>';
+}
 function vDashboard() {
   var list = filteredAudits(), audits = list.filter(function (a) { return a.type !== 'Other'; });
   var cnt = { todo: 0, wip: 0, done: 0 }; audits.forEach(function (a) { cnt[auditStatus(a)]++; });
@@ -117,10 +139,13 @@ function vDashboard() {
   var filters = '<label>Année <select data-f="year">' + opts(years(), UI.f.year, 'Toutes') + '</select></label>' +
     '<label>Auditeur <select data-f="auditor">' + opts(S.users.filter(function (u) { return u.role !== 'viewer'; }).map(function (u) { return { v: u.id, l: u.name }; }), UI.f.auditor, 'Tous') + '</select></label>';
   var h = pageHead('Tableau de bord', 'Statut et résultats des missions' + (UI.f.year ? ' ' + UI.f.year : ''), '<div class="flt">' + filters + '</div>');
-  h += '<div class="kpis">' + kpi(audits.length, 'Audits', '', pc + ' % réalisés') + kpi(cnt.todo, 'Non démarrés', 'todo') + kpi(cnt.wip, 'En cours', 'wip') + kpi(cnt.done, 'Faits', 'done') + kpi(openAct, 'Actions ouvertes', 'red') + '</div>';
-  var totOp = AF2.OPINIONS.reduce(function (s, o) { return s + (op[o.k] || 0); }, 0);
-  h += '<div class="card"><div class="ch"><h2>Opinions d\'audit</h2><span class="muted sm">' + totOp + ' rapport(s) émis</span></div><div class="opbar">' +
-    AF2.OPINIONS.map(function (o) { return '<div class="opc ' + o.c + '"><b>' + (op[o.k] || 0) + '</b><span>' + o.l + '</span></div>'; }).join('') + '</div></div>';
+  var acts = S.actions.filter(function (x) { return list.some(function (a) { return a.id === x.auditId; }); });
+  var nCl = acts.filter(function (x) { return x.status !== 'open'; }).length, nLate = acts.filter(function (x) { return actionLate(x); }).length;
+  var OPC = { unsatisfactory: '#DC2626', major: '#ED7D31', some: '#F2B705', effective: '#00B050' };
+  h += '<div class="donuts">' +
+    donut("Opinions d'audit", AF2.OPINIONS.map(function (o) { return { l: o.l, v: op[o.k] || 0, c: OPC[o.k] }; }), 'rapports') +
+    donut('Statuts des audits', [{ l: 'Non démarrés', v: cnt.todo, c: '#9CA3AF' }, { l: 'En cours', v: cnt.wip, c: '#2563EB' }, { l: 'Faits', v: cnt.done, c: '#059669' }], 'audits') +
+    donut('Statuts des actions', [{ l: 'Ouvertes', v: acts.length - nCl - nLate, c: '#2563EB' }, { l: 'En retard', v: nLate, c: '#DC2626' }, { l: 'Clôturées', v: nCl, c: '#059669' }], 'actions') + '</div>';
   h += '<div class="card"><div class="ch"><h2>Missions</h2><span class="muted sm">Cliquez sur une mission pour ouvrir son workflow</span></div><table class="tb"><thead><tr><th>Mission</th><th>Période</th><th>Type</th><th>Équipe</th><th>Avancement</th><th>Statut</th><th>Opinion</th><th class="r">Actions</th></tr></thead><tbody>';
   if (!list.length) h += '<tr><td colspan="8" class="empty">Aucune mission pour ces filtres.</td></tr>';
   list.forEach(function (a) {
@@ -141,21 +166,32 @@ function vDashboard() {
 // ═══════════════════════════════════════════════════════════════════
 //  2. PLAN D'AUDIT
 // ═══════════════════════════════════════════════════════════════════
+var MONTHS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
 function vPlan() {
-  var list = S.plan.slice().sort(function (a, b) { return b.year - a.year || (a.period || 'Q9').localeCompare(b.period || 'Q9') || a.title.localeCompare(b.title); });
-  var h = pageHead('Plan d\'audit', 'Les missions Process alimentent la Risk Matrix ; les missions BU alimentent les plans d\'action', canEdit() ? '<button type="button" class="bp" data-act="plan-new">+ Nouvelle mission</button>' : '');
-  h += '<div class="card"><table class="tb"><thead><tr><th>Période</th><th>Mission</th><th>Type</th><th>Périmètre</th><th>Risques URD</th><th>Équipe</th><th>Statut</th><th></th></tr></thead><tbody>';
-  if (!list.length) h += '<tr><td colspan="8" class="empty">Aucune mission. Créez la première mission ou lancez la reprise V1 dans Paramètres.</td></tr>';
-  var lastY = null;
+  var all = S.plan.slice();
+  if (!UI.planYear) { var cy = +today().slice(0, 4); UI.planYear = all.some(function (a) { return +a.year === cy; }) ? cy : (all.length ? Math.max.apply(null, all.map(function (a) { return +a.year; })) : cy); }
+  var Y = UI.planYear;
+  var list = all.filter(function (a) { return +a.year === Y; }).sort(function (a, b) { return (a.period || 'Q0').localeCompare(b.period || 'Q0') || a.title.localeCompare(b.title); });
+  var h = pageHead('Plan d\'audit', 'Planning des missions par trimestre', canEdit() ? '<button type="button" class="bp" data-act="plan-new">+ Nouvelle mission</button>' : '');
+  var nb = list.filter(function (a) { return a.type !== 'Other'; }).length;
+  h += '<div class="tlbar"><div class="yn"><button type="button" class="bs" data-act="plan-year" data-d="-1" aria-label="Année précédente">‹</button><b>' + Y + '</b><button type="button" class="bs" data-act="plan-year" data-d="1" aria-label="Année suivante">›</button></div>' +
+    '<span class="muted sm">' + list.length + ' mission(s) · ' + nb + ' avec workflow</span><span class="grow"></span>' +
+    '<span class="tlg"><i class="lg-todo"></i>Non démarré</span><span class="tlg"><i class="lg-wip"></i>En cours</span><span class="tlg"><i class="lg-done"></i>Fait</span><span class="tlg"><i class="lg-now"></i>Aujourd\'hui</span></div>';
+  h += '<div class="card tlc"><div class="tlw"><div class="tl">';
+  h += '<div class="tl-row hd"><div class="tl-name">Mission</div>' + [1, 2, 3, 4].map(function (q) { return '<div class="tl-q">Q' + q + ' ' + Y + '</div>'; }).join('') + '</div>';
+  h += '<div class="tl-row hd"><div class="tl-name"></div>' + MONTHS.map(function (m, i) { return '<div class="tl-m' + (i % 3 === 0 ? ' q' : '') + '">' + m + '</div>'; }).join('') + '</div>';
+  if (!list.length) h += '<div class="empty">Aucune mission en ' + Y + '. Créez une mission ou changez d\'année.</div>';
   list.forEach(function (a) {
-    if (a.year !== lastY) { h += '<tr class="grp"><td colspan="8">' + a.year + '</td></tr>'; lastY = a.year; }
-    var rs = a.type === 'Process' ? risksCoveredByAudit(a) : [];
-    h += '<tr><td class="sm nowrap">' + esc(a.period || '—') + '</td><td class="tt">' + esc(a.title) + '</td><td><span class="ty ty-' + a.type + '">' + a.type + '</span></td><td class="sm">' +
-      esc(scopeOf(a)) + '</td><td>' + (rs.length ? rs.map(bRiskRef).join('') : '<span class="muted">—</span>') + '</td><td>' + avatars(a.auditors) + '</td><td>' + bStatus(auditStatus(a)) + '</td>' +
-      '<td class="r nowrap">' + (a.type !== 'Other' ? '<button type="button" class="bs sm" data-open="' + a.id + '">Ouvrir</button> ' : '') +
-      (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="plan-edit" data-id="' + a.id + '">✎</button>' : '') + '</td></tr>';
+    var qi = a.period ? Math.max(0, Math.min(3, +a.period.slice(1) - 1)) : 0, span = a.period ? 3 : 12, st = auditStatus(a), d = S.auditData[a.id];
+    var nDone = d ? d.steps.filter(function (x) { return x.status === 'done'; }).length : 0;
+    var sub = a.type === 'Other' ? 'Hors workflow' : (st === 'done' && a.opinion ? (opinionOf(a.opinion) || {}).l : nDone + '/6 étapes');
+    h += '<div class="tl-row"><div class="tl-name"><div class="grow"><div class="tt">' + esc(a.title) + '</div><div class="muted sm"><span class="ty ty-' + a.type + '">' + a.type + '</span> ' + esc(scopeOf(a)) + '</div></div>' +
+      (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="plan-edit" data-id="' + a.id + '">✎</button>' : '') + '</div>';
+    for (var i = 0; i < 12; i++) h += '<div class="tl-c' + (i % 3 === 0 ? ' q' : '') + '"></div>';
+    h += '<div class="tl-bar ' + st + '" style="grid-column:' + (2 + qi * 3) + ' / span ' + span + '"' + (a.type !== 'Other' ? ' data-open="' + a.id + '" role="button" tabindex="0"' : '') + ' title="' + esc(a.title + ' — ' + statusLabel(st)) + '"><div class="grow"><b>' + statusLabel(st) + '</b><span>' + esc(sub) + '</span></div>' + avatars(a.auditors) + '</div></div>';
   });
-  return h + '</tbody></table></div>';
+  if (Y === +today().slice(0, 4)) { var t = new Date(); var f = (Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) - Date.UTC(Y, 0, 1)) / (Date.UTC(Y + 1, 0, 1) - Date.UTC(Y, 0, 1)); h += '<div class="tl-today" style="left:calc(var(--lw) + (100% - var(--lw)) * ' + f.toFixed(4) + ')"></div>'; }
+  return h + '</div></div></div>';
 }
 function planForm(a) {
   var isNew = !a;
@@ -468,18 +504,29 @@ function filteredActions() {
     if (f.source === 'audit' && !x.auditId) return false;
     if (f.audit && x.auditId !== f.audit) return false;
     if (f.level && actionLevel(x) !== f.level) return false;
-    if (f.due) { var d = actionDue(x); if (!d || d > dueFilterEnd(f.due)) return false; }
+    if (f.due.length) { var d = actionDue(x); if (f.due.indexOf(d ? dueKey(d) : 'none') < 0) return false; }
     if (q && (x.title + ' ' + x.owner + ' ' + (x.ownerEmail || '')).toLowerCase().indexOf(q) < 0) return false;
     return true;
   }).sort(function (a, b) { return (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (actionDue(a) || '9').localeCompare(actionDue(b) || '9'); });
 }
-// Filtre échéance : valeur « YYYY-Qn » → fin du trimestre
-function dueFilterEnd(v) { var m = String(v || '').match(/^(\d{4})-Q([1-4])$/); return m ? quarterEnd(m[1], m[2]) : ''; }
-function dueFilterOptions() {
+// Filtre échéance : sélection multiple de trimestres « YYYY-Qn » (+ « none » = sans échéance)
+function dueKey(iso) { return iso.slice(0, 4) + '-Q' + (Math.floor((+iso.slice(5, 7) - 1) / 3) + 1); }
+function dueKeyLabel(k) { return k === 'none' ? 'Sans échéance' : k.replace(/^(\d{4})-(Q\d)$/, '$2 $1'); }
+function dueYears() {
   var ys = {}; S.actions.forEach(function (x) { var d = actionDue(x); if (d) ys[d.slice(0, 4)] = 1; }); ys[today().slice(0, 4)] = 1;
-  var out = [];
-  Object.keys(ys).sort().forEach(function (y) { [1, 2, 3, 4].forEach(function (q) { out.push({ v: y + '-Q' + q, l: y + 'Q' + q + ' (Q' + q + ' ' + y + ')' }); }); });
-  return out;
+  return Object.keys(ys).sort();
+}
+function dueMulti() {
+  var sel = UI.af.due, lab = !sel.length ? 'Toutes' : sel.length <= 2 ? sel.map(dueKeyLabel).join(', ') : sel.length + ' échéances';
+  var h = '<div class="ms"><span class="flab-t">Échéance</span><button type="button" class="msb" data-act="due-toggle" aria-expanded="' + UI.afdOpen + '"><span>' + esc(lab) + '</span><i>▾</i></button>';
+  if (UI.afdOpen) {
+    h += '<div class="msp">' + dueYears().map(function (y) {
+      return '<div class="msy"><b>' + y + '</b>' + [1, 2, 3, 4].map(function (q) { var k = y + '-Q' + q;
+        return '<label class="mq"><input type="checkbox" data-afdue="' + k + '"' + (sel.indexOf(k) >= 0 ? ' checked' : '') + '> Q' + q + '</label>'; }).join('') + '</div>';
+    }).join('') + '<div class="msy"><label class="mq"><input type="checkbox" data-afdue="none"' + (sel.indexOf('none') >= 0 ? ' checked' : '') + '> Sans échéance</label>' +
+      '<span class="grow"></span><button type="button" class="lnk" data-act="due-clear">Tout effacer</button></div></div>';
+  }
+  return h + '</div>';
 }
 function vActions() {
   var f = UI.af, list = filteredActions();
@@ -490,7 +537,7 @@ function vActions() {
   h += '<div class="kpis">' + kpi(S.actions.length, 'Actions') + kpi(nOpen, 'Ouvertes', 'wip') + kpi(nLate, 'En retard', 'red') + kpi(S.actions.length - nOpen, 'Clôturées', 'done') +
     kpi(nNoMail, 'Sans e-mail owner', 'todo', 'actions ouvertes') + '</div>';
   h += '<div class="flt card"><label>Statut <select data-af="status">' + opts([{ v: 'open', l: 'Ouvertes' }, { v: 'late', l: 'En retard' }, { v: 'closed', l: 'Clôturées' }], f.status, 'Tous') + '</select></label>' +
-    '<label>Échéance au plus tard <select data-af="due">' + opts(dueFilterOptions(), f.due, 'Toutes') + '</select></label>' +
+    dueMulti() +
     '<label>Niveau <select data-af="level">' + opts(AF2.LEVELS.map(function (x) { return { v: x.k, l: x.l }; }), f.level, 'Tous') + '</select></label>' +
     '<label>Origine <select data-af="source">' + opts([{ v: 'audit', l: 'Audits' }, { v: 'legacy', l: 'Legacy' }], f.source, 'Toutes') + '</select></label>' +
     '<label>Audit <select data-af="audit">' + opts(S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return { v: a.id, l: a.title }; }), f.audit, 'Tous') + '</select></label>' +
@@ -499,7 +546,7 @@ function vActions() {
     (function () {
       var shown = list.filter(function (x) { return x.status === 'open'; }).length;
       return '<button type="button" class="bs sm" data-act="sel-shown"' + (shown ? '' : ' disabled') + '>Sélectionner les ' + shown + ' action(s) ouverte(s) affichée(s)' +
-        (f.due ? ' — dues au plus tard en ' + f.due.replace('-', '') : '') + '</button>';
+        (f.due.length ? ' — échéance : ' + f.due.map(dueKeyLabel).join(', ') : '') + '</button>';
     })() +
     '<button type="button" class="bs sm" data-act="sel-late">Sélectionner les actions en retard</button>' +
     (sel.length ? '<button type="button" class="bs sm" data-act="sel-none">Désélectionner</button>' : '') + '<span class="grow"></span>' +
@@ -603,8 +650,7 @@ function vMatrix() {
     var n = countStates(cs); Object.keys(n).forEach(function (k) { tot[k] += n[k]; });
     return { r: r, cs: cs };
   });
-  var h = pageHead('Risk Matrix', 'Risques URD : du brut au net, justifié par les contrôles identifiés en audit de process',
-    '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label><button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>');
+  var h = '';
   h += '<div class="kpis">' + kpi(covered + '<em>/' + risks.length + '</em>', 'Risques couverts') + kpi(tot.green, 'En place / Remédiés', 'done') + kpi(tot.orange, 'À renforcer', 'orange') + kpi(tot.red, 'À mettre en place', 'red') + kpi(tot.todo, 'À tester', 'todo') + '</div>';
   h += '<div class="card"><div class="ch"><h2>Risques URD</h2>' + legend() + '</div>';
   h += '<table class="tb rm"><thead><tr><th style="width:5%">Réf.</th><th>Risque URD</th><th style="width:11%">Brut</th><th style="width:28%">Contrôles clés (à date)</th><th style="width:15%">Maîtrise Mi → à date</th><th style="width:7%" class="r">Actions ouvertes</th><th style="width:11%">Net (URD)</th></tr></thead><tbody>';
@@ -656,37 +702,115 @@ function ctrlLines(cs, showRisk) {
   }).join('') + '</div>';
 }
 function stateCounts(n) { return ['green', 'orange', 'red', 'todo'].map(function (k) { return n[k] ? '<span class="cs cs-' + k + '" title="' + AF2.CSTATE[k] + '">' + n[k] + '</span>' : ''; }).join(''); }
+function riskRows() {
+  return sortedRisks().map(function (r) {
+    var cs = controlsForRisk(r, UI.rm.latest), n = countStates(cs);
+    var mi = { green: 0, orange: 0, red: 0 }, mf = { green: 0, orange: 0, red: 0 };
+    cs.forEach(function (x) { if (x.st.base !== 'todo') { mi[x.st.base]++; mf[x.st.state]++; } });
+    mi.total = mi.green + mi.orange + mi.red; mf.total = mf.green + mf.orange + mf.red;
+    return { r: r, cs: cs, n: n, mi: mi, mf: mf, open: cs.reduce(function (s, x) { return s + x.st.open; }, 0) };
+  });
+}
+function chainRows(cs) {
+  var groups = [], idx = {};
+  cs.forEach(function (x) { if (idx[x.audit.id] === undefined) { idx[x.audit.id] = groups.length; groups.push({ audit: x.audit, items: [] }); } groups[idx[x.audit.id]].items.push(x); });
+  var h = '<div class="tbw"><table class="tb chain"><thead><tr><th style="width:27%">Contrôle</th><th style="width:15%">Test<small>maîtrise initiale</small></th><th style="width:19%">Finding</th><th style="width:25%">Action</th><th style="width:14%">Maîtrise finale</th></tr></thead><tbody>';
+  groups.forEach(function (g) {
+    h += '<tr class="ag"><td colspan="5"><button type="button" class="lnk" data-open="' + g.audit.id + '">' + esc(g.audit.title) + ' →</button> <span class="muted sm">' + esc(periodOf(g.audit)) + '</span></td></tr>';
+    g.items.forEach(function (x) {
+      var c = x.control, st = x.st, d = S.auditData[x.audit.id] || emptyAuditData();
+      var fs = d.findings.filter(function (f) { return f.controlIds.indexOf(c.id) >= 0; });
+      var as = actionsForControl(x.audit.id, c.id);
+      var p = st.tests.filter(function (t) { return t.result === 'Pass'; }).length, fl = st.tests.filter(function (t) { return t.result === 'Fail'; }).length;
+      var testPills = !c.existing ? '<span class="tr tr-na">Contrôle inexistant</span>' :
+        (p || fl) ? (p ? '<span class="tr tr-pass">' + p + ' Pass</span>' : '') + (fl ? '<span class="tr tr-fail">' + fl + ' Fail</span>' : '') : '<span class="tr tr-na">Non testé</span>';
+      var tc = '<div>' + testPills + '</div><div class="mt4"><span class="cs cs-' + st.base + '">' + AF2.CSTATE[st.base] + '</span></div>';
+      var fc = fs.length ? fs.map(function (f) { return '<div class="fi"><b>' + esc(f.code) + '</b> ' + esc(f.title) + ' ' + bLevel(f.level) + '</div>'; }).join('') :
+        (st.noFinding ? '<span class="warn sm">⚠ aucun finding</span>' : '<span class="muted">—</span>');
+      var ac = as.length ? as.map(function (a) { return '<div class="ai"><div>' + esc(a.title) + '</div><div class="muted sm">' + esc(a.owner) + ' · ' + esc(dueLabel(a.due)) + ' ' + bAct(a) + '</div></div>'; }).join('') :
+        (st.noAction ? '<span class="warn sm">⚠ aucune action</span>' : '<span class="muted">—</span>');
+      var fin = '<div class="fin"><span class="trans">' + dot(st.base) + '<i>→</i>' + dot(st.state) + '</span><span class="cs cs-' + st.state + '">' + stateLabel(st) + '</span></div>' +
+        (st.total ? '<div class="muted sm mt4">' + (st.total - st.open) + '/' + st.total + ' action(s) clôturée(s)</div>' : '');
+      h += '<tr><td><span class="code">' + esc(c.code || '?') + '</span> ' + esc(c.desc) + '<div class="muted sm mt4">' + esc([c.owner, c.ctype, c.freq].filter(Boolean).join(' · ')) + '</div></td><td>' + tc + '</td><td>' + fc + '</td><td>' + ac + '</td><td>' + fin + '</td></tr>';
+    });
+  });
+  return h + '</tbody></table></div>';
+}
+function riskDetail(w) {
+  var r = w.r;
+  var h = '<div class="rd"><div class="rd-h"><span class="ref lg">' + esc(r.ref || '—') + '</span><div class="grow"><h2>' + esc(r.title) + '</h2><div class="muted sm">' + esc(r.owner) +
+    (r.processIds && r.processIds.length ? ' · ' + r.processIds.map(procName).map(esc).join(', ') : '') + '</div></div>' +
+    '<div class="rd-k"><div><small>Brut</small>' + bRisk(r.gross) + '</div><span class="arr">→</span><div><small>Net</small>' + bRisk(r.net) + '</div></div>' +
+    (canEdit() ? '<button type="button" class="ic" title="Modifier le risque" data-act="risk-edit" data-id="' + r.id + '">✎</button>' : '') + '</div>';
+  if (r.comment) h += '<p class="rd-c"><b>Justification brut → net :</b> ' + esc(r.comment) + '</p>';
+  if (!w.cs.length) return h + '<div class="rd-e"><b>Ce risque n\'est couvert par aucun audit de process.</b><p class="muted">Aucun contrôle n\'a été identifié : le risque net repose uniquement sur l\'évaluation du risk owner.</p>' +
+    '<button type="button" class="bs" data-nav="plan">Voir le plan d\'audit</button></div></div>';
+  h += '<div class="rd-s"><div><label>Maîtrise initiale <span>(après tests)</span></label>' + miniBar(w.mi) + '</div><div><label>Maîtrise finale <span>(après actions clôturées)</span></label>' + miniBar(w.mf) + '</div></div>';
+  h += '<div class="rd-l">' + legend() + '<span class="muted sm">' + w.cs.length + ' contrôle(s) · ' + w.open + ' action(s) ouverte(s)</span></div>';
+  return h + chainRows(w.cs) + '</div>';
+}
+function vRiskChain() {
+  var rows = riskRows(), f = UI.rm.filter || 'all';
+  var cnt = { all: rows.length, todo: 0, none: 0 };
+  rows.forEach(function (w) { if (w.open || w.n.red || w.n.orange) cnt.todo++; if (!w.cs.length) cnt.none++; });
+  var shown = rows.filter(function (w) { return f === 'todo' ? (w.open || w.n.red || w.n.orange) : f === 'none' ? !w.cs.length : true; });
+  var sel = shown.find(function (w) { return w.r.id === UI.rm.sel; }) || shown[0];
+  var pill = function (k, l) { return '<button type="button" class="pill' + (f === k ? ' sel' : '') + '" data-rfilter="' + k + '">' + l + ' <b>' + cnt[k] + '</b></button>'; };
+  var h = '<div class="rsplit"><aside class="rlist"><div class="rfil">' + pill('all', 'Tous') + pill('todo', 'À traiter') + pill('none', 'Non couverts') + '</div><div class="ritems">';
+  if (!shown.length) h += '<p class="empty">Aucun risque pour ce filtre.</p>';
+  shown.forEach(function (w) {
+    var r = w.r;
+    h += '<button type="button" class="ri' + (sel && sel.r.id === r.id ? ' sel' : '') + '" data-rsel="' + r.id + '"><div class="ri-1"><span class="ref">' + esc(r.ref || '—') + '</span><span class="ri-t">' + esc(r.title) + '</span>' +
+      (w.open ? '<span class="cnt-red" title="Actions ouvertes">' + w.open + '</span>' : '') + '</div><div class="ri-2">' +
+      (w.mf.total ? miniBar(w.mf) : '<span class="nc">' + (w.cs.length ? 'À tester' : 'Non couvert') + '</span>') + bRisk(r.net) + '</div></button>';
+  });
+  h += '</div></aside><section>' + (sel ? riskDetail(sel) : '<div class="rd"><p class="empty">Sélectionnez un risque.</p></div>') + '</section></div>';
+  return h;
+}
+function vProcessTab() {
+  var h = '<div class="card"><div class="ch"><h2>Audit Universe</h2><label class="inl"><input type="checkbox" data-rm="onlyctrl"' + (UI.rm.onlyCtrl ? ' checked' : '') + '> Process avec contrôles uniquement</label>' + legend() + '</div><div class="tbw"><table class="tb univ"><thead><tr><th style="width:13%">Domaine</th><th style="width:17%">Process</th><th style="width:27%">Contrôle</th><th style="width:19%">Risque URD</th><th style="width:12%">Audit</th><th style="width:12%">Maîtrise finale</th></tr></thead><tbody>';
+  var groups = procsByDomain(activeProcs());
+  if (!groups.length) h += '<tr><td colspan="6" class="empty">Aucun process.</td></tr>';
+  groups.forEach(function (g) {
+    var rows = g.procs.map(function (p) { return { p: p, cs: controlsForProcess(p, UI.rm.latest) }; });
+    if (UI.rm.onlyCtrl) rows = rows.filter(function (r) { return r.cs.length; });
+    if (!rows.length) return;
+    var dspan = rows.reduce(function (t, r) { return t + Math.max(1, r.cs.length); }, 0), firstRow = true;
+    rows.forEach(function (r) {
+      var n = Math.max(1, r.cs.length), p = r.p;
+      var au = S.plan.filter(function (a) { return a.type === 'Process' && a.processIds.indexOf(p.id) >= 0; }).map(function (a) { return periodOf(a); });
+      for (var i = 0; i < n; i++) {
+        h += '<tr class="' + (i === 0 ? 'ps' : '') + (firstRow ? ' ds' : '') + '">';
+        if (firstRow) { h += '<td class="dcell" rowspan="' + dspan + '">' + esc(g.domain) + '</td>'; firstRow = false; }
+        if (i === 0) h += '<td class="pcell" rowspan="' + n + '"><div class="row0"><div class="grow tt">' + esc(p.name) + '</div>' +
+          (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="proc-edit" data-id="' + p.id + '">✎</button>' : '') + '</div>' +
+          '<div class="muted sm">' + (au.length ? 'Audité : ' + esc(au.join(', ')) : '<span class="nc">Jamais audité</span>') + '</div></td>';
+        if (r.cs.length) {
+          var x = r.cs[i], c = x.control, rk = c.riskId ? riskById(c.riskId) : null;
+          h += '<td><span class="code">' + esc(c.code || '?') + '</span> ' + esc(c.desc) + '</td>' +
+            '<td>' + (rk ? '<span class="rref">' + esc(rk.ref || '—') + '</span> ' + esc(rk.title) : '<span class="muted">—</span>') + '</td>' +
+            '<td class="sm"><button type="button" class="lnk" data-open="' + x.audit.id + '">' + esc(x.audit.title) + '</button></td>' +
+            '<td><span class="cs cs-' + x.st.state + '">' + stateLabel(x.st) + '</span></td>';
+        } else {
+          var rs = S.risks.filter(function (k) { return k.processIds.indexOf(p.id) >= 0; });
+          h += '<td colspan="2" class="muted sm">' + (rs.length ? 'Risques rattachés : ' + rs.map(bRiskRef).join('') : 'Aucun risque URD rattaché') + '</td><td colspan="2" class="nc">Aucun contrôle identifié</td>';
+        }
+        h += '</tr>';
+      }
+    });
+  });
+  return h + '</tbody></table></div></div>';
+}
 function vRisks() {
-  var tabs = '<div class="tabs"><button type="button" class="tab' + (UI.rtab === 'risks' ? ' sel' : '') + '" data-rtab="risks">Risques URD <span>' + S.risks.length + '</span></button>' +
-    '<button type="button" class="tab' + (UI.rtab === 'process' ? ' sel' : '') + '" data-rtab="process">Process <span>' + activeProcs().length + '</span></button></div>';
-  var right = canEdit() ? (UI.rtab === 'risks' ? '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>' : '<button type="button" class="bp" data-act="proc-new">+ Nouveau process</button>') : '';
-  var h = pageHead('Environnement de risque', 'Contrôles identifiés en audit de process et leur maîtrise à date', right) + tabs;
-  h += '<div class="card"><div class="ch"><h2>' + (UI.rtab === 'risks' ? 'Risques URD' : 'Audit Universe') + '</h2>' + legend() + '</div>';
-  if (UI.rtab === 'risks') {
-    if (!S.risks.length) h += '<p class="empty">Aucun risque.</p>';
-    sortedRisks().forEach(function (r) {
-      var cs = controlsForRisk(r, false);
-      h += '<div class="ent"><div class="ent-h"><span class="ref">' + esc(r.ref || '—') + '</span><div class="ent-t"><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) +
-        (r.processIds.length ? ' · ' + r.processIds.map(procName).map(esc).join(', ') : '') + '</div></div>' +
-        '<div class="ent-k"><span class="muted sm">Brut</span>' + bRisk(r.gross) + '<span class="muted sm">Net</span>' + bRisk(r.net) + '</div>' +
-        '<div class="ent-n">' + stateCounts(countStates(cs)) + '</div>' +
-        (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="risk-edit" data-id="' + r.id + '">✎</button>' : '') + '</div>' + ctrlLines(cs, false) + '</div>';
-    });
-  } else {
-    procsByDomain(activeProcs()).forEach(function (g) {
-      h += '<div class="dom-h">' + esc(g.domain) + '</div>';
-      g.procs.forEach(function (p) {
-        var cs = controlsForProcess(p, false);
-        var rs = S.risks.filter(function (r) { return r.processIds.indexOf(p.id) >= 0; });
-        var au = S.plan.filter(function (a) { return a.type === 'Process' && a.processIds.indexOf(p.id) >= 0; }).map(function (a) { return periodOf(a); });
-        h += '<div class="ent"><div class="ent-h"><div class="ent-t"><div class="tt">' + esc(p.name) + '</div><div class="muted sm">' + (au.length ? 'Audité : ' + esc(au.join(', ')) : '<span class="nc">Jamais audité</span>') + '</div></div>' +
-          '<div class="ent-k">' + (rs.length ? rs.map(bRiskRef).join('') : '<span class="muted sm">Aucun risque URD</span>') + '</div>' +
-          '<div class="ent-n">' + stateCounts(countStates(cs)) + '</div>' +
-          (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="proc-edit" data-id="' + p.id + '">✎</button>' : '') + '</div>' + (cs.length ? ctrlLines(cs, true) : '') + '</div>';
-      });
-    });
-  }
-  return h + '</div>';
+  if (['chain', 'matrix', 'process'].indexOf(UI.rtab) < 0) UI.rtab = 'chain';
+  var T = [['chain', 'Maîtrise par risque', S.risks.length], ['matrix', 'Matrice', null], ['process', 'Process', activeProcs().length]];
+  var tabs = '<div class="tabs">' + T.map(function (t) { return '<button type="button" class="tab' + (UI.rtab === t[0] ? ' sel' : '') + '" data-rtab="' + t[0] + '">' + t[1] + (t[2] !== null ? ' <span>' + t[2] + '</span>' : '') + '</button>'; }).join('') + '</div>';
+  var right = '';
+  right += '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label>';
+  if (UI.rtab !== 'process') right += '<button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>';
+  if (canEdit()) right += UI.rtab === 'process' ? '<button type="button" class="bp" data-act="proc-new">+ Nouveau process</button>' : '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>';
+  var h = pageHead('Risques & contrôles', 'Du risque à sa maîtrise finale : contrôles testés, findings, actions', right) + tabs;
+  return h + (UI.rtab === 'chain' ? vRiskChain() : UI.rtab === 'matrix' ? vMatrix() : vProcessTab());
 }
 function pi(name, val, arr) { return '<select name="' + name + '"><option value="0">—</option>' + arr.map(function (l, i) { return '<option value="' + (i + 1) + '"' + (val === i + 1 ? ' selected' : '') + '>' + (i + 1) + ' – ' + l + '</option>'; }).join('') + '</select>'; }
 function riskForm(r) {
@@ -775,12 +899,18 @@ function saveAuditSoon() { var id = UI.auditId; clearTimeout(_saveTimer); _saveT
 function firstOpenStep(id) { var d = Store.getAudit(id); var i = d.steps.findIndex(function (s) { return s.status !== 'done'; }); return i < 0 ? 5 : i; }
 
 document.addEventListener('click', function (e) {
-  var t = e.target.closest('[data-nav],[data-open],[data-step],[data-act],[data-result],[data-opinion],[data-rmtoggle],[data-stepstatus],[data-rtab],[data-rptab],[data-rplang]');
+  if (UI.afdOpen && !e.target.closest('.ms')) { UI.afdOpen = false; render(); }
+  var t = e.target.closest('[data-nav],[data-open],[data-step],[data-act],[data-result],[data-opinion],[data-rmtoggle],[data-rsel],[data-rfilter],[data-stepstatus],[data-rtab],[data-rptab],[data-rplang]');
   if (!t || t.disabled) return;
   if (t.dataset.nav) return go(t.dataset.nav);
   if (t.dataset.open) { e.stopPropagation(); return go('audit', { auditId: t.dataset.open, step: firstOpenStep(t.dataset.open) }); }
   if (t.dataset.step !== undefined) { UI.step = +t.dataset.step; return render(); }
   if (t.dataset.rmtoggle) { UI.rm.open[t.dataset.rmtoggle] = !UI.rm.open[t.dataset.rmtoggle]; return render(); }
+  if (t.dataset.rsel || t.dataset.rfilter) {
+    var lst = document.querySelector('.ritems'), sc = lst ? lst.scrollTop : 0;
+    if (t.dataset.rsel) UI.rm.sel = t.dataset.rsel; else UI.rm.filter = t.dataset.rfilter;
+    render(); lst = document.querySelector('.ritems'); if (lst && t.dataset.rsel) lst.scrollTop = sc; return;
+  }
   if (t.dataset.rtab) { UI.rtab = t.dataset.rtab; return render(); }
   if (t.dataset.rptab) { rpInit().tab = t.dataset.rptab; return render(); }
   if (t.dataset.rplang) { rpInit().lang = t.dataset.rplang; return render(); }
@@ -803,6 +933,9 @@ document.addEventListener('click', function (e) {
   var act = t.dataset.act, id = t.dataset.id;
   var openIds = function (list) { return list.filter(function (x) { return x.status === 'open'; }).map(function (x) { return x.id; }); };
   var H = {
+    'plan-year': function () { UI.planYear = (UI.planYear || +today().slice(0, 4)) + (+t.dataset.d); render(); },
+    'due-toggle': function () { UI.afdOpen = !UI.afdOpen; render(); },
+    'due-clear': function () { UI.af.due = []; render(); },
     'plan-new': function () { planForm(); },
     'plan-edit': function () { planForm(clone(auditById(id))); },
     'c-add': function () {
@@ -906,8 +1039,10 @@ document.addEventListener('change', function (e) {
   if (t.dataset.rpsel) { rpInit()[t.dataset.rpsel] = t.value; return render(); }
   if (t.dataset.rpdate !== undefined) { if (t.value) { rpInit().dates[+t.dataset.rpdate] = t.value; rpInit().dates.sort(); } return render(); }
   if (t.dataset.f) { UI.f[t.dataset.f] = t.value; return render(); }
+  if (t.dataset.afdue) { var dk = t.dataset.afdue, di = UI.af.due.indexOf(dk); if (t.checked && di < 0) UI.af.due.push(dk); if (!t.checked && di >= 0) UI.af.due.splice(di, 1); return render(); }
   if (t.dataset.af && t.dataset.af !== 'q') { UI.af[t.dataset.af] = t.value; return render(); }
   if (t.dataset.rm === 'latest') { UI.rm.latest = t.checked; return render(); }
+  if (t.dataset.rm === 'onlyctrl') { UI.rm.onlyCtrl = t.checked; return render(); }
   if (t.hasAttribute('data-xlimport')) {
     var xf = t.files[0], xa = auditById(UI.auditId); t.value = '';
     if (xf) busy(function () { return xlImport(xa, Store.getAudit(xa.id), xf); });
