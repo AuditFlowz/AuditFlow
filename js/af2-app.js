@@ -12,8 +12,9 @@ var UI = {
 
 function canEdit() { return S.user && S.user.role !== 'viewer'; }
 function isAdmin() { return S.user && S.user.role === 'admin'; }
-function userName(id) { var u = S.users.find(function (x) { return x.id === id || x.email === id; }); return u ? u.name : id; }
-function userInit(id) { var u = S.users.find(function (x) { return x.id === id || x.email === id; }); return u ? (u.initials || initials(u.name)) : initials(id); }
+function findUser(id) { var al = S.userAlias || {}; id = al[id] || id; return S.users.find(function (x) { return x.id === id || x.email === id; }); }
+function userName(id) { var u = findUser(id); return u ? u.name : id; }
+function userInit(id) { var u = findUser(id); return u ? (u.initials || initials(u.name)) : initials(id); }
 function procById(id) { return S.processes.find(function (x) { return x.id === id; }); }
 function procName(id) { var p = procById(id); return p ? p.name : (id || 'Sans process'); }
 function riskById(id) { return S.risks.find(function (x) { return x.id === id; }); }
@@ -99,7 +100,8 @@ function go(view, extra) {
 function render() {
   renderNav();
   var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, risks: vRisks, report: vReport, settings: vSettings }[UI.view] || vDashboard;
-  $('vc').innerHTML = (S.mode === 'demo' ? '<div class="demo-bar">Mode démonstration — données fictives enregistrées uniquement dans ce navigateur</div>' : '') + v();
+  $('vc').innerHTML = (S.mode === 'demo' ? '<div class="demo-bar">Mode démonstration — données fictives enregistrées uniquement dans ce navigateur</div>' : '') +
+    (Store.err ? '<div class="errbar" role="alert"><b>⚠ Sauvegarde</b><span class="grow">' + esc(Store.err) + '</span><button type="button" class="bs sm" data-act="diag-go">Diagnostiquer</button></div>' : '') + v();
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -871,7 +873,18 @@ function vSettings() {
       '<div class="row"><button type="button" class="bp" data-act="mig-run">2. Importer dans la V2</button><button type="button" class="bs" data-act="mig-cancel">Annuler</button><span id="mig-prog" class="muted sm" aria-live="polite"></span></div>';
   }
   h += '</div>';
-  h += '<div class="card"><div class="ch"><h2>Utilisateurs</h2><span class="muted sm">Gérés dans la liste SharePoint AF_Users</span></div><table class="tb"><tbody>' +
+  if (S.mode === 'sp' && isAdmin()) {
+    h += '<div class="card"><div class="ch"><h2>Diagnostic de sauvegarde</h2></div><p class="sm">Teste la lecture et l\'écriture de chaque liste SharePoint de la V2 (un élément temporaire est créé puis supprimé).</p>' +
+      '<button type="button" class="bs" data-act="diag-run">Lancer le test</button>';
+    if (UI.diag) h += '<table class="tb in"><thead><tr><th>Liste</th><th>Lecture</th><th>Écriture</th></tr></thead><tbody>' + UI.diag.map(function (l) {
+      return '<tr><td class="code">' + esc(l.list) + '</td><td>' + (l.read ? '<span class="cs cs-green">' + esc(l.read) + '</span>' : '<span class="cs cs-red">échec</span>') + '</td><td>' +
+        (l.write ? '<span class="cs cs-green">OK</span>' : '<span class="cs cs-red">échec</span>') + (l.err ? '<div class="warn sm">' + esc(l.err) + '</div>' : '') + '</td></tr>'; }).join('') + '</tbody></table>';
+    h += '</div>';
+  }
+  var dupNote = '';
+  if (S.userDups && S.userDups.merged.length) dupNote += '<div class="alert">' + S.userDups.merged.length + ' doublon(s) de AF_Users fusionné(s) à l\'affichage : ' + S.userDups.merged.map(function (g) { return esc(g.join(' = ')); }).join(' ; ') + '. Supprimez les lignes en trop dans la liste SharePoint pour nettoyer définitivement.</div>';
+  if (S.userDups && S.userDups.possible.length) dupNote += '<div class="alert">Doublon possible à vérifier dans AF_Users (nom incomplet) : ' + S.userDups.possible.map(esc).join(', ') + '.</div>';
+  h += '<div class="card"><div class="ch"><h2>Utilisateurs</h2><span class="muted sm">Gérés dans la liste SharePoint AF_Users</span></div>' + dupNote + '<table class="tb"><tbody>' +
     S.users.map(function (u) { return '<tr><td style="width:40px"><span class="avs"><span class="av">' + esc(u.initials) + '</span></span></td><td class="tt">' + esc(u.name) + '</td><td class="sm muted">' + esc(u.email) + '</td><td><span class="ty ty-Other">' + esc(u.role) + '</span></td></tr>'; }).join('') + '</tbody></table></div>';
   if (S.mode === 'demo') h += '<div class="card"><div class="ch"><h2>Démo</h2></div><button type="button" class="bs" data-act="demo-reset">Réinitialiser les données de démo</button></div>';
   return h;
@@ -895,7 +908,12 @@ function modal(title, body, onOk, onDel, delLabel) {
 //  ÉVÉNEMENTS
 // ═══════════════════════════════════════════════════════════════════
 var _saveTimer = null;
-function saveAuditSoon() { var id = UI.auditId; clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { Store.saveAudit(id); }, 700); }
+var _savePending = null;
+function saveAuditSoon() { var id = UI.auditId; _savePending = id; clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { _savePending = null; Store.saveAudit(id).catch(function () {}); }, 700); }
+function flushAuditSave() { if (!_savePending) return; var id = _savePending; _savePending = null; clearTimeout(_saveTimer); Store.saveAudit(id).catch(function () {}); }
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushAuditSave(); });
+window.addEventListener('pagehide', flushAuditSave);
+window.addEventListener('beforeunload', function (e) { if (_savePending) { flushAuditSave(); e.preventDefault(); e.returnValue = ''; } });
 function firstOpenStep(id) { var d = Store.getAudit(id); var i = d.steps.findIndex(function (s) { return s.status !== 'done'; }); return i < 0 ? 5 : i; }
 
 document.addEventListener('click', function (e) {
@@ -936,6 +954,21 @@ document.addEventListener('click', function (e) {
     'plan-year': function () { UI.planYear = (UI.planYear || +today().slice(0, 4)) + (+t.dataset.d); render(); },
     'due-toggle': function () { UI.afdOpen = !UI.afdOpen; render(); },
     'due-clear': function () { UI.af.due = []; render(); },
+    'diag-go': function () { go('settings'); },
+    'diag-run': function () {
+      busy(async function () {
+        var out = [];
+        for (var name in AF2_SCHEMAS) {
+          var line = { list: name };
+          try { line.read = (await listItems(name)).length + ' élément(s)'; } catch (e) { line.err = 'Lecture : ' + cleanErr(e); out.push(line); continue; }
+          try { await _spUpsertOrThrow(name, '__diag__', { Title: '__diag__' }); var sp = await findSpItemId(name, '__diag__'); if (sp) await deleteItem(name, sp); delete _spIdCache[name + '::__diag__']; line.write = true; }
+          catch (e) { line.err = 'Écriture : ' + cleanErr(e); }
+          out.push(line);
+        }
+        UI.diag = out; if (out.every(function (l) { return l.write; })) Store.err = '';
+        render();
+      });
+    },
     'plan-new': function () { planForm(); },
     'plan-edit': function () { planForm(clone(auditById(id))); },
     'c-add': function () {

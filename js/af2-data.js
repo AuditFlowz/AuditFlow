@@ -228,7 +228,60 @@ async function ensureAF2Columns() {
 // ═══════════════════════════════════════════════════════════════════
 //  STORE
 // ═══════════════════════════════════════════════════════════════════
+// ── Utilisateurs : fusion des doublons de AF_Users (même e-mail ou même nom, hors casse/accents/ordre)
+function normName(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+var ROLE_RANK = { admin: 3, auditeur: 2, viewer: 1 };
+function dedupeUsers(list) {
+  var parent = list.map(function (_, i) { return i; });
+  function find(i) { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
+  var seen = {};
+  list.forEach(function (u, i) {
+    var keys = [], n = normName(u.name).split(' ').sort().join(' ');
+    if (u.email) keys.push('e:' + u.email);
+    if (n) keys.push('n:' + n);
+    keys.forEach(function (k) { if (seen[k] === undefined) seen[k] = i; else parent[find(i)] = find(seen[k]); });
+  });
+  var groups = {}, order = [];
+  list.forEach(function (u, i) { var r = find(i); if (!groups[r]) { groups[r] = []; order.push(r); } groups[r].push(u); });
+  var out = [], alias = {}, merged = [];
+  order.forEach(function (r) {
+    var gr = groups[r];
+    if (gr.length === 1) { var one = Object.assign({}, gr[0]); one.emails = one.email ? [one.email] : []; out.push(one); return; }
+    var best = gr.slice().sort(function (a, b) {
+      return (ROLE_RANK[b.role] || 0) - (ROLE_RANK[a.role] || 0) || b.name.split(/\s+/).length - a.name.split(/\s+/).length || (/[A-Z]/.test(b.name) ? 1 : 0) - (/[A-Z]/.test(a.name) ? 1 : 0);
+    })[0];
+    var k = Object.assign({}, best), emails = [];
+    gr.forEach(function (x) { if (x.email && emails.indexOf(x.email) < 0) emails.push(x.email); });
+    k.emails = emails; k.email = k.email || emails[0] || '';
+    gr.forEach(function (x) { if (x !== best) { alias[x.id] = k.id; if (x.email) alias[x.email] = k.id; } });
+    merged.push(gr.map(function (x) { return x.name + (x.email ? ' <' + x.email + '>' : ''); }));
+    out.push(k);
+  });
+  var possible = [];
+  out.forEach(function (u) {
+    var t = normName(u.name).split(' ');
+    if (t.length !== 1) return;
+    if (out.some(function (v) { return v !== u && normName(v.name).split(' ').indexOf(t[0]) >= 0; })) possible.push(u.name + (u.email ? ' <' + u.email + '>' : ''));
+  });
+  return { users: out, alias: alias, merged: merged, possible: possible };
+}
+function cleanErr(e) {
+  var m = String((e && e.message) || e || '');
+  if (m === 'Read-only') return 'votre rôle est en lecture seule';
+  var j = m.match(/"message"\s*:\s*"([^"]+)"/);
+  return (j ? j[1] : m).slice(0, 300);
+}
+async function af2Upsert(list, id, fields) {
+  try { await _spUpsertOrThrow(list, id, fields); if (Store.err) { Store.err = ''; if (typeof render === 'function') render(); } }
+  catch (e) { Store.err = 'Enregistrement impossible dans ' + list + ' : ' + cleanErr(e) + '. Vos dernières modifications ne sont pas sauvegardées.'; if (typeof render === 'function') render(); throw e; }
+}
+async function af2Delete(list, id) {
+  try { var sp = await findSpItemId(list, id); if (sp) { await deleteItem(list, sp); delete _spIdCache[list + '::' + id]; } if (Store.err) { Store.err = ''; if (typeof render === 'function') render(); } }
+  catch (e) { Store.err = 'Suppression impossible dans ' + list + ' : ' + cleanErr(e); if (typeof render === 'function') render(); throw e; }
+}
+
 var Store = {
+  err: '',
   init: async function () {
     var demo = /[?&]demo=1/.test(location.search) || typeof AUDITFLOW_CONFIG === 'undefined' || typeof listItems !== 'function';
     S.mode = demo ? 'demo' : 'sp';
@@ -254,21 +307,25 @@ var Store = {
     if (!token) throw new Error('Token Microsoft Graph indisponible. Rechargez la page.');
     var raw = [];
     try { raw = await listItems('AF_Users'); } catch (e) { raw = []; }
-    S.users = raw.map(function (r) {
+    var all = raw.map(function (r) {
       var f = r.fields, name = f.name || f.Title || f.email || '';
       return { id: f.af_id || f.email, name: name, email: (f.email || '').toLowerCase(), role: f.role || 'viewer', initials: f.initials || initials(name), status: f.status || 'actif' };
     }).filter(function (u) { return u.status === 'actif'; });
-    var u = S.users.find(function (x) { return x.email === email; });
+    var dd = dedupeUsers(all);
+    S.users = dd.users; S.userAlias = dd.alias; S.userDups = { merged: dd.merged, possible: dd.possible };
+    var u = S.users.find(function (x) { return (x.emails || [x.email]).indexOf(email) >= 0; });
     if (!u) throw new Error('ACCESS_DENIED:' + email);
     S.user = u;
     window.CU = { role: u.role, name: u.name, email: u.email };
   },
   _spLoad: async function () {
     var keys = ['processes', 'risks', 'plan', 'actions'];
-    var res = await Promise.all(keys.map(function (k) { return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); return []; }); }));
+    var res = await Promise.all(keys.map(function (k) { return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); Store.err = 'Lecture impossible de ' + MAP[k].list + ' : ' + cleanErr(e); return []; }); }));
     keys.forEach(function (k, i) { S[k] = res[i].map(function (r) { return MAP[k].from(r.fields); }).filter(function (x) { return x.id; }); });
+    var al = S.userAlias || {};
+    S.plan.forEach(function (a) { var sn = {}; a.auditors = (a.auditors || []).map(function (x) { return al[x] || x; }).filter(function (x) { return sn[x] ? false : (sn[x] = 1); }); });
     var ad = [];
-    try { ad = await listItems('AF2_AuditData'); } catch (e) { ad = []; }
+    try { ad = await listItems('AF2_AuditData'); } catch (e) { ad = []; Store.err = 'Lecture impossible de AF2_AuditData : ' + cleanErr(e); }
     S.auditData = {};
     ad.forEach(function (r) {
       var f = r.fields;
@@ -291,18 +348,18 @@ var Store = {
     var arr = S[kind], i = arr.findIndex(function (x) { return x.id === obj.id; });
     if (i >= 0) arr[i] = obj; else arr.push(obj);
     if (S.mode === 'demo') return Store._demoPersist();
-    await spUpsert(MAP[kind].list, obj.id, MAP[kind].to(obj));
+    await af2Upsert(MAP[kind].list, obj.id, MAP[kind].to(obj));
   },
   remove: async function (kind, id) {
     S[kind] = S[kind].filter(function (x) { return x.id !== id; });
     if (S.mode === 'demo') return Store._demoPersist();
-    await spDelete(MAP[kind].list, id);
+    await af2Delete(MAP[kind].list, id);
   },
   getAudit: function (id) { if (!S.auditData[id]) S.auditData[id] = emptyAuditData(); return S.auditData[id]; },
   saveAudit: async function (id) {
     var d = Store.getAudit(id);
     if (S.mode === 'demo') return Store._demoPersist();
-    await spUpsert('AF2_AuditData', id, { Title: id, steps_json: JSON.stringify(d.steps), controls_json: JSON.stringify(d.controls),
+    await af2Upsert('AF2_AuditData', id, { Title: id, steps_json: JSON.stringify(d.steps), controls_json: JSON.stringify(d.controls),
       tests_json: JSON.stringify(d.tests), findings_json: JSON.stringify(d.findings) });
   },
   uploadDoc: async function (audit, stepIdx, file) {
@@ -642,7 +699,7 @@ var Migration = {
       else await Store.save(t[0], t[1]);
       if (onProgress) onProgress(i + 1, tasks.length);
     }
-    if (S.mode === 'sp') await spUpsert('AF2_Config', 'migration', { Title: 'migration', value_json: JSON.stringify({ date: new Date().toISOString(), by: S.user.name }) });
+    if (S.mode === 'sp') await af2Upsert('AF2_Config', 'migration', { Title: 'migration', value_json: JSON.stringify({ date: new Date().toISOString(), by: S.user.name }) });
   }
 };
 
