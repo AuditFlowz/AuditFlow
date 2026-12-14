@@ -235,7 +235,7 @@ function actionMiniTable(list) {
     var a = auditById(x.auditId), lv = actionLevel(x);
     return '<tr><td>' + esc(x.title) + '</td><td class="sm">' + (a ? esc(a.title) : '<span class="ty ty-legacy">Legacy</span>') + '</td><td>' + bLevel(lv) + '</td>' +
       '<td class="sm">' + esc(x.owner) + (x.ownerEmail ? '<div class="muted">' + esc(x.ownerEmail) + '</div>' : '<div class="warn">e-mail manquant</div>') + '</td>' +
-      '<td class="sm nowrap">' + esc(fmtDate(actionDue(x))) + '</td><td class="sm">' + (x.reminders && x.reminders.length ? fmtDate(x.reminders[x.reminders.length - 1]) + ' (' + x.reminders.length + ')' : '—') + '</td></tr>';
+      '<td class="sm nowrap">' + esc(dueLabel(x.due)) + '</td><td class="sm">' + (x.reminders && x.reminders.length ? fmtDate(x.reminders[x.reminders.length - 1]) + ' (' + x.reminders.length + ')' : '—') + '</td></tr>';
   }).join('') + '</tbody></table>';
 }
 function vReportCoverage() {
@@ -284,7 +284,7 @@ function reminderHtml(owner, acts, lang, intro) {
   var T = RM_TXT[lang], td = 'style="border:1px solid #D9D9D9;padding:6px 8px;font-size:13px;vertical-align:top"', th = 'style="border:1px solid #D9D9D9;padding:6px 8px;font-size:12px;background:#363B6E;color:#fff;text-align:left"';
   var rows = acts.map(function (x) {
     var a = auditById(x.auditId), f = a && x.findingId ? findFinding(a.id, x.findingId) : null;
-    return '<tr><td ' + td + '>' + esc(a ? a.title : T.legacy) + '</td><td ' + td + '>' + esc(f ? f.title : '') + '</td><td ' + td + '>' + esc(x.title) + '</td><td ' + td + '>' + esc(fmtDate(actionDue(x)) || x.due) + '</td>' +
+    return '<tr><td ' + td + '>' + esc(a ? a.title : T.legacy) + '</td><td ' + td + '>' + esc(f ? f.title : '') + '</td><td ' + td + '>' + esc(x.title) + '</td><td ' + td + '>' + esc(dueLabel(x.due)) + '</td>' +
       '<td ' + td + '>' + (actionLate(x) ? '<b style="color:#C0392B">' + T.late + '</b>' : T.open) + '</td></tr>';
   }).join('');
   return '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1F2937">' +

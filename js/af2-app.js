@@ -4,7 +4,7 @@
 var UI = {
   view: 'dashboard', auditId: null, step: 0,
   f: { year: String(new Date().getFullYear()), auditor: '' },
-  af: { status: 'open', source: '', audit: '', level: '', q: '' },
+  af: { status: 'open', source: '', audit: '', level: '', due: '', q: '' },
   rm: { latest: true, open: {} },
   rtab: 'risks', sel: {},
   migPrep: null
@@ -421,7 +421,7 @@ function actTable(a, d) {
   acts.forEach(function (x) {
     var f = x.findingId ? findFinding(a.id, x.findingId) : null;
     h += '<tr><td class="sm">' + (f ? '<b>' + esc(f.code) + '</b> ' + esc(f.title) : '<span class="muted">—</span>') + '</td><td>' + bLevel(actionLevel(x)) + '</td><td><div class="chips">' + (ctrlChips(d, actionControlIds(x), a.id) || '<span class="muted sm">—</span>') + '</div></td>' +
-      '<td>' + esc(x.title) + '</td><td class="sm">' + ownerCell(x) + '</td><td class="nowrap sm">' + esc(x.due) + '</td><td>' + bAct(x) + '</td>' +
+      '<td>' + esc(x.title) + '</td><td class="sm">' + ownerCell(x) + '</td><td class="nowrap sm">' + esc(dueLabel(x.due)) + '</td><td>' + bAct(x) + '</td>' +
       '<td>' + (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="ac-edit" data-id="' + x.id + '">✎</button>' : '') + '</td></tr>';
   });
   return h + '</tbody></table></div>';
@@ -468,9 +468,18 @@ function filteredActions() {
     if (f.source === 'audit' && !x.auditId) return false;
     if (f.audit && x.auditId !== f.audit) return false;
     if (f.level && actionLevel(x) !== f.level) return false;
+    if (f.due) { var d = actionDue(x); if (!d || d > dueFilterEnd(f.due)) return false; }
     if (q && (x.title + ' ' + x.owner + ' ' + (x.ownerEmail || '')).toLowerCase().indexOf(q) < 0) return false;
     return true;
   }).sort(function (a, b) { return (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (actionDue(a) || '9').localeCompare(actionDue(b) || '9'); });
+}
+// Filtre échéance : valeur « YYYY-Qn » → fin du trimestre
+function dueFilterEnd(v) { var m = String(v || '').match(/^(\d{4})-Q([1-4])$/); return m ? quarterEnd(m[1], m[2]) : ''; }
+function dueFilterOptions() {
+  var ys = {}; S.actions.forEach(function (x) { var d = actionDue(x); if (d) ys[d.slice(0, 4)] = 1; }); ys[today().slice(0, 4)] = 1;
+  var out = [];
+  Object.keys(ys).sort().forEach(function (y) { [1, 2, 3, 4].forEach(function (q) { out.push({ v: y + '-Q' + q, l: y + 'Q' + q + ' (Q' + q + ' ' + y + ')' }); }); });
+  return out;
 }
 function vActions() {
   var f = UI.af, list = filteredActions();
@@ -481,11 +490,17 @@ function vActions() {
   h += '<div class="kpis">' + kpi(S.actions.length, 'Actions') + kpi(nOpen, 'Ouvertes', 'wip') + kpi(nLate, 'En retard', 'red') + kpi(S.actions.length - nOpen, 'Clôturées', 'done') +
     kpi(nNoMail, 'Sans e-mail owner', 'todo', 'actions ouvertes') + '</div>';
   h += '<div class="flt card"><label>Statut <select data-af="status">' + opts([{ v: 'open', l: 'Ouvertes' }, { v: 'late', l: 'En retard' }, { v: 'closed', l: 'Clôturées' }], f.status, 'Tous') + '</select></label>' +
+    '<label>Échéance au plus tard <select data-af="due">' + opts(dueFilterOptions(), f.due, 'Toutes') + '</select></label>' +
     '<label>Niveau <select data-af="level">' + opts(AF2.LEVELS.map(function (x) { return { v: x.k, l: x.l }; }), f.level, 'Tous') + '</select></label>' +
     '<label>Origine <select data-af="source">' + opts([{ v: 'audit', l: 'Audits' }, { v: 'legacy', l: 'Legacy' }], f.source, 'Toutes') + '</select></label>' +
     '<label>Audit <select data-af="audit">' + opts(S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return { v: a.id, l: a.title }; }), f.audit, 'Tous') + '</select></label>' +
     '<label class="grow">Recherche <input data-af="q" value="' + esc(f.q) + '" placeholder="Action, owner, e-mail…"></label></div>';
   if (canEdit()) h += '<div class="selbar"><span class="sm"><b>' + sel.length + '</b> action(s) sélectionnée(s)</span>' +
+    (function () {
+      var shown = list.filter(function (x) { return x.status === 'open'; }).length;
+      return '<button type="button" class="bs sm" data-act="sel-shown"' + (shown ? '' : ' disabled') + '>Sélectionner les ' + shown + ' action(s) ouverte(s) affichée(s)' +
+        (f.due ? ' — dues au plus tard en ' + f.due.replace('-', '') : '') + '</button>';
+    })() +
     '<button type="button" class="bs sm" data-act="sel-late">Sélectionner les actions en retard</button>' +
     (sel.length ? '<button type="button" class="bs sm" data-act="sel-none">Désélectionner</button>' : '') + '<span class="grow"></span>' +
     '<button type="button" class="bp"' + (sel.length ? '' : ' disabled') + ' data-act="rm-sel">✉ Relancer les owners</button></div>';
@@ -497,7 +512,7 @@ function vActions() {
     h += '<tr>' + (canEdit() ? '<td>' + (x.status === 'open' ? '<input type="checkbox" data-sel="' + x.id + '"' + (UI.sel[x.id] ? ' checked' : '') + ' aria-label="Sélectionner">' : '') + '</td>' : '') +
       '<td><div class="tt">' + esc(x.title) + '</div>' + (x.comment ? '<div class="muted sm">' + esc(x.comment) + '</div>' : '') + '</td>' +
       '<td class="sm">' + (a ? esc(a.title) + (fd ? '<div class="muted">' + esc(fd.code) + ' – ' + esc(fd.title) + '</div>' : '') : '<span class="ty ty-legacy">Legacy</span>') + '</td>' +
-      '<td>' + bLevel(actionLevel(x)) + '</td><td>' + (cs || '<span class="muted">—</span>') + '</td><td class="sm">' + ownerCell(x) + '</td><td class="nowrap sm">' + esc(x.due) + '</td><td>' + bAct(x) + '</td>' +
+      '<td>' + bLevel(actionLevel(x)) + '</td><td>' + (cs || '<span class="muted">—</span>') + '</td><td class="sm">' + ownerCell(x) + '</td><td class="nowrap sm">' + esc(dueLabel(x.due)) + '</td><td>' + bAct(x) + '</td>' +
       '<td class="nowrap r">' + (canEdit() ? (x.status === 'open' && isEmail(x.ownerEmail) ? '<button type="button" class="ic" title="Relancer l\'owner" data-act="rm-one" data-id="' + x.id + '">✉</button>' : '') +
         '<button type="button" class="bs sm" data-act="ac-toggle" data-id="' + x.id + '">' + (x.status === 'open' ? 'Clôturer' : 'Rouvrir') + '</button><button type="button" class="ic" title="Modifier" data-act="ac-edit" data-id="' + x.id + '">✎</button>' : '') + '</td></tr>';
   });
@@ -512,12 +527,12 @@ function knownEmails() {
 function actionForm(x, presetAudit, presetFinding) {
   var isNew = !x;
   x = x || { id: uid('ac'), title: '', owner: '', ownerEmail: '', due: '', status: 'open', auditId: presetAudit || '', findingId: presetFinding || '', level: '', controlIds: [], comment: '', closedAt: '', reminders: [] };
-  var isDate = !x.due || /^\d{4}-\d{2}-\d{2}$/.test(x.due), km = knownEmails();
+  var km = knownEmails();
   var body = '<form id="fm" class="fm"><label class="full">Action<textarea name="title" rows="2" required>' + esc(x.title) + '</textarea></label>' +
     '<label>Owner<input name="owner" value="' + esc(x.owner) + '" required></label>' +
     '<label>E-mail de l\'owner<input name="ownerEmail" type="email" list="dl-mails" value="' + esc(x.ownerEmail) + '" placeholder="prenom.nom@74software.com"></label>' +
     '<datalist id="dl-mails">' + Object.keys(km).map(function (e) { return '<option value="' + esc(e) + '">' + esc(km[e] || '') + '</option>'; }).join('') + '</datalist>' +
-    '<label>Échéance<input name="due" type="' + (isDate ? 'date' : 'text') + '" value="' + esc(x.due) + '" required></label>' +
+    '<label>Échéance (YYYYQQ)<input name="due" value="' + esc(normDue(x.due)) + '" placeholder="ex. 2026Q3" required title="Trimestre au format YYYYQQ, par ex. 2026Q3 (une date AAAA-MM-JJ est aussi acceptée)"></label>' +
     '<label>Statut<select name="status">' + opts([{ v: 'open', l: 'Ouverte' }, { v: 'closed', l: 'Clôturée' }], x.status) + '</select></label>' +
     '<label id="fm-cdate">Date de clôture<input name="closedAt" type="date" value="' + esc(x.closedAt) + '"></label>' +
     '<label>Audit<select name="auditId">' + opts(S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return { v: a.id, l: a.title }; }), x.auditId, '— Legacy (sans audit) —') + '</select></label>' +
@@ -528,7 +543,8 @@ function actionForm(x, presetAudit, presetFinding) {
   modal(isNew ? 'Nouvelle action' : 'Modifier l\'action', body, async function () {
     var f = $('fm'); if (!f.reportValidity()) return false;
     var fd = new FormData(f);
-    x.title = fd.get('title').trim(); x.owner = fd.get('owner').trim(); x.ownerEmail = fd.get('ownerEmail').trim().toLowerCase(); x.due = fd.get('due').trim();
+    x.title = fd.get('title').trim(); x.owner = fd.get('owner').trim(); x.ownerEmail = fd.get('ownerEmail').trim().toLowerCase(); x.due = normDue(fd.get('due'));
+    if (!dueDate(x.due)) { toast('Échéance invalide : utilisez le format YYYYQQ, par ex. 2026Q3'); return false; }
     x.auditId = fd.get('auditId'); x.findingId = x.auditId ? (fd.get('findingId') || '') : ''; x.status = fd.get('status');
     x.level = x.auditId ? '' : fd.get('level');
     x.controlIds = x.auditId ? [] : fd.getAll('ctrl'); x.comment = fd.get('comment').trim();
@@ -815,6 +831,7 @@ document.addEventListener('click', function (e) {
     'ac-new': function () { actionForm(null, t.dataset.audit); },
     'ac-edit': function () { actionForm(clone(S.actions.find(function (x) { return x.id === id; }))); },
     'ac-toggle': function () { var x = clone(S.actions.find(function (k) { return k.id === id; })); x.status = x.status === 'open' ? 'closed' : 'open'; x.closedAt = x.status === 'closed' ? today() : ''; delete UI.sel[x.id]; busy(async function () { await Store.save('actions', x); render(); }); },
+    'sel-shown': function () { filteredActions().forEach(function (x) { if (x.status === 'open') UI.sel[x.id] = true; }); render(); },
     'sel-late': function () { S.actions.forEach(function (x) { if (actionLate(x)) UI.sel[x.id] = true; }); render(); },
     'sel-none': function () { UI.sel = {}; render(); },
     'rm-sel': function () { reminderModal(Object.keys(UI.sel).filter(function (k) { return UI.sel[k]; })); },

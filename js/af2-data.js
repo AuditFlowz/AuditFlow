@@ -68,8 +68,26 @@ function dueDate(due) {
     var y = m[1].length === 4 ? +m[1] : +m[2], q = m[1].length === 4 ? +m[2] : +m[1];
     return new Date(Date.UTC(y, q * 3, 0)).toISOString().slice(0, 10);
   }
+  // Format AuditFlow des plans d'action : YYYYQQ (ex. 2026Q3, 2026Q03, 202603)
+  if ((m = s.match(/^(\d{4})\s*[-_/ ]?\s*Q?0?([1-4])$/i))) return new Date(Date.UTC(+m[1], +m[2] * 3, 0)).toISOString().slice(0, 10);
   if ((m = s.match(/^(\d{4})$/))) return m[1] + '-12-31';
   return '';
+}
+// Normalise une échéance trimestrielle en YYYYQQ (ex. 2026Q3) ; une date exacte est conservée
+function normDue(due) {
+  var s = String(due || '').trim(), m;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if ((m = s.match(/^(\d{4})\s*[-_/ ]?\s*Q?0?([1-4])$/i)) || (m = s.match(/^Q([1-4])\s*[-_/ ]?\s*(\d{4})$/i))) {
+    var y = m[1].length === 4 ? m[1] : m[2], q = m[1].length === 4 ? m[2] : m[1];
+    return y + 'Q' + q;
+  }
+  return s;
+}
+// Libellé d'échéance : 2026Q3 → « Q3 2026 », date → JJ/MM/AAAA
+function dueLabel(due) {
+  var n = normDue(due), m = n.match(/^(\d{4})Q([1-4])$/);
+  if (m) return 'Q' + m[2] + ' ' + m[1];
+  return fmtDate(n) || n;
 }
 function quarterEnd(y, q) { return new Date(Date.UTC(+y, +q * 3, 0)).toISOString().slice(0, 10); }
 function quarterOf(iso) { if (!iso) return ''; return 'Q' + (Math.floor((+iso.slice(5, 7) - 1) / 3) + 1) + ' ' + iso.slice(0, 4); }
@@ -259,7 +277,7 @@ var Store = {
         tests: jparse(f.tests_json, []), findings: jparse(f.findings_json, []) });
     });
   },
-  DEMO_KEY: 'AF2_DEMO_V4',
+  DEMO_KEY: 'AF2_DEMO_V5',
   _demoLoad: function () {
     var raw = jparse(localStorage.getItem(Store.DEMO_KEY), null) || demoSeed();
     Object.assign(S, raw);
@@ -585,7 +603,7 @@ var Migration = {
           var em = typeof ac.owner === 'object' && ac.owner ? ac.owner.email : (ac.ownerEmail || ac.email || '');
           out.actions.push({ id: ac.id || uid('ac'), v1Id: ac.id || '', title: ac.action,
             owner: typeof ac.owner === 'object' && ac.owner ? (ac.owner.name || '') : (ac.owner || ''), ownerEmail: isEmail(em) ? em : '',
-            due: (ac.year || '') + (ac.quarter ? '-' + ac.quarter : ''), status: 'open', auditId: a.id, findingId: mr.findingId || '', level: '',
+            due: normDue((ac.year || '') + (ac.quarter ? '-' + ac.quarter : '')), status: 'open', auditId: a.id, findingId: mr.findingId || '', level: '',
             controlIds: [], comment: 'Repris de V1 (réponse management)', closedAt: '', reminders: [] });
         });
       });
@@ -599,7 +617,7 @@ var Migration = {
       var closed = /fait|clôtur|clotur|done|implement|termin/.test((f.status || '').toLowerCase());
       var em = f.owner_email || f.email || f.resp_email || '';
       out.actions.push({ id: f.af_id, v1Id: f.af_id, title: f.Title || f.finding_title || '', owner: f.owner_name || f.resp || '', ownerEmail: isEmail(em) ? em : '',
-        due: (f.year || '') + (f.quarter ? '-' + f.quarter : ''), status: closed ? 'closed' : 'open', auditId: auditId,
+        due: normDue(f.due || f.deadline || ((f.year || '') + (f.quarter ? '-' + f.quarter : ''))), status: closed ? 'closed' : 'open', auditId: auditId,
         findingId: auditId ? (f.finding_id || '') : '', level: auditId && f.finding_id && findingLevel[f.finding_id] ? '' : v1Level(f.priority || f.risk_level || f.level),
         controlIds: [], comment: [f.audit && !auditId ? 'Audit V1 : ' + f.audit : '', f.follow_up_notes || ''].filter(Boolean).join(' · '),
         closedAt: closed ? (f.follow_up_date || '').slice(0, 10) : '', reminders: [] });
@@ -745,5 +763,7 @@ function demoSeed() {
   d2.controls = [{ id: 'c5', processId: dep, subProcess: 'Go-live', riskId: 'r4', riskDesc: 'Mise en production non maîtrisée', code: 'SAS-01', existing: true, desc: 'Go-live validé par comité de déploiement', owner: 'Head of Delivery', ctype: 'Manual', freq: 'Ad hoc' }].map(normControl);
   d2.tests = [{ id: 't4', code: 'T1', desc: 'Revue des PV de go-live', controlIds: ['c5'], result: '' }];
   auditData.a2 = d2;
+  // Échéances de démo au format AuditFlow YYYYQQ
+  actions.forEach(function (x) { var m = String(x.due).match(/^(\d{4})-(\d{2})-\d{2}$/); if (m) x.due = m[1] + 'Q' + (Math.floor((+m[2] - 1) / 3) + 1); });
   return { users: users, processes: processes, risks: risks, plan: plan, actions: actions, auditData: auditData };
 }
