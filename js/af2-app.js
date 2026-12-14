@@ -1,13 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════
 //  AuditFlow V2 — Vues
 // ═══════════════════════════════════════════════════════════════════
-
 var UI = {
-  view: 'dashboard',
-  auditId: null, step: 0,
+  view: 'dashboard', auditId: null, step: 0,
   f: { year: String(new Date().getFullYear()), auditor: '' },
-  af: { status: 'open', source: '', audit: '', q: '' },
+  af: { status: 'open', source: '', audit: '', level: '', q: '' },
   rm: { latest: true, open: {} },
+  rtab: 'risks', sel: {},
   migPrep: null
 };
 
@@ -15,15 +14,25 @@ function canEdit() { return S.user && S.user.role !== 'viewer'; }
 function isAdmin() { return S.user && S.user.role === 'admin'; }
 function userName(id) { var u = S.users.find(function (x) { return x.id === id || x.email === id; }); return u ? u.name : id; }
 function userInit(id) { var u = S.users.find(function (x) { return x.id === id || x.email === id; }); return u ? (u.initials || initials(u.name)) : initials(id); }
-function procName(id) { var p = S.processes.find(function (x) { return x.id === id; }); return p ? p.name : id; }
+function procById(id) { return S.processes.find(function (x) { return x.id === id; }); }
+function procName(id) { var p = procById(id); return p ? p.name : (id || 'Sans process'); }
+function riskById(id) { return S.risks.find(function (x) { return x.id === id; }); }
 function auditById(id) { return S.plan.find(function (a) { return a.id === id; }); }
 function $(id) { return document.getElementById(id); }
+function periodOf(a) { return (a.period ? a.period + ' ' : '') + a.year; }
 function scopeOf(a) { return a.type === 'Process' ? (a.processIds || []).map(procName).join(', ') : a.type === 'BU' ? a.bu : a.category; }
-
-function toast(msg) {
-  var t = $('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, 2600);
+function sortedRisks() { return S.risks.slice().sort(function (a, b) { return (a.ref || 'zz').localeCompare(b.ref || 'zz') || a.title.localeCompare(b.title); }); }
+function activeProcs() { return S.processes.filter(function (p) { return !p.archived; }); }
+function procsByDomain(list) {
+  var g = {};
+  list.forEach(function (p) { (g[p.domain || 'Autres'] = g[p.domain || 'Autres'] || []).push(p); });
+  return Object.keys(g).sort(function (a, b) {
+    var ia = DOMAIN_ORDER.indexOf(a), ib = DOMAIN_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  }).map(function (k) { return { domain: k, procs: g[k] }; });
 }
+
+function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, 3000); }
 async function busy(fn) {
   try { document.body.classList.add('busy'); await fn(); }
   catch (e) { console.error(e); toast('Erreur : ' + e.message); }
@@ -38,96 +47,91 @@ function bRisk(x) {
   if (!s) return '<span class="rk rk-na">à saisir</span>';
   return '<span class="rk rk-' + lv.k + '" title="Probabilité ' + AF2.PROB[x.p - 1] + ' × Impact ' + AF2.IMPACT[x.i - 1] + '">' + lv.l + ' · ' + s + '</span>';
 }
+function bLevel(k) { return k ? '<span class="lv lv-' + k + '">' + levelLabel(k) + '</span>' : '<span class="muted sm">—</span>'; }
+function bRiskRef(r) { return '<span class="rref" title="' + esc(r.title) + '">' + esc(r.ref || '—') + '</span>'; }
 function dot(state) { return '<span class="dot dot-' + state + '"></span>'; }
+function chip(x) {
+  return '<span class="chip chip-' + x.st.state + '" title="' + esc(x.control.desc + ' — ' + stateLabel(x.st) + ' — ' + x.audit.title) + '">' + esc(x.control.code || '?') + (x.st.noAction ? ' ⚠' : '') + '</span>';
+}
+function legend() {
+  return '<div class="legend">' + dot('green') + ' En place / Remédié ' + dot('orange') + ' À renforcer ' + dot('red') + ' À mettre en place ' + dot('todo') + ' À tester <span>⚠ Sans action</span></div>';
+}
 function avatars(ids) { return '<span class="avs">' + (ids || []).map(function (i) { return '<span class="av" title="' + esc(userName(i)) + '">' + esc(userInit(i)) + '</span>'; }).join('') + '</span>'; }
 function kpi(v, l, c, sub) { return '<div class="kpi' + (c ? ' k-' + c : '') + '"><span>' + l + '</span><b>' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; }
-function pageHead(title, sub, right) {
-  return '<div class="ph"><div><h1>' + title + '</h1>' + (sub ? '<p class="sub">' + sub + '</p>' : '') + '</div>' + (right ? '<div class="ph-r">' + right + '</div>' : '') + '</div>';
+function pageHead(title, sub, right) { return '<div class="ph"><div><h1>' + title + '</h1>' + (sub ? '<p class="sub">' + sub + '</p>' : '') + '</div>' + (right ? '<div class="ph-r">' + right + '</div>' : '') + '</div>'; }
+function opts(arr, val, empty) {
+  return (empty !== undefined ? '<option value="">' + empty + '</option>' : '') + arr.map(function (o) {
+    var v = typeof o === 'string' ? o : o.v, l = typeof o === 'string' ? o : o.l;
+    return '<option value="' + esc(v) + '"' + (String(val) === String(v) ? ' selected' : '') + '>' + esc(l) + '</option>';
+  }).join('');
 }
 
 // ═══════════════════════════════════════════════════════════════════
 //  NAVIGATION
 // ═══════════════════════════════════════════════════════════════════
 var NAV = [
-  { sep: 'Audit' },
-  { k: 'dashboard', l: 'Tableau de bord', i: '◻' },
-  { k: 'plan', l: "Plan d'audit", i: '◆' },
-  { k: 'actions', l: "Plans d'action", i: '✦' },
-  { sep: 'Risques' },
-  { k: 'matrix', l: 'Risk Matrix', i: '▦' },
-  { k: 'risks', l: 'Environnement de risque', i: '△' },
-  { sep: 'Administration' },
-  { k: 'settings', l: 'Paramètres', i: '⚙' }
+  { sep: 'Audit' }, { k: 'dashboard', l: 'Tableau de bord', i: '◻' }, { k: 'plan', l: "Plan d'audit", i: '◆' }, { k: 'actions', l: "Plans d'action", i: '✦' },
+  { sep: 'Risques' }, { k: 'matrix', l: 'Risk Matrix', i: '▦' }, { k: 'risks', l: 'Environnement de risque', i: '△' },
+  { sep: 'Comité' }, { k: 'report', l: 'Reporting comité', i: '◔' },
+  { sep: 'Administration' }, { k: 'settings', l: 'Paramètres', i: '⚙' }
 ];
 function renderNav() {
   $('nav').innerHTML = NAV.map(function (n) {
     if (n.sep) return '<div class="ns">' + n.sep + '</div>';
-    var act = UI.view === n.k || (UI.view === 'audit' && n.k === 'dashboard');
-    var badge = '';
-    if (n.k === 'actions') { var o = S.actions.filter(function (x) { return x.status === 'open'; }).length; if (o) badge = '<span class="nb">' + o + '</span>'; }
+    var act = UI.view === n.k || (UI.view === 'audit' && n.k === 'dashboard'), badge = '';
+    if (n.k === 'actions') { var o = S.actions.filter(function (x) { return actionLate(x); }).length; if (o) badge = '<span class="nb" title="Actions en retard">' + o + '</span>'; }
     return '<button type="button" class="nav' + (act ? ' active' : '') + '" data-nav="' + n.k + '"><span class="ni">' + n.i + '</span>' + n.l + badge + '</button>';
   }).join('');
   $('me').innerHTML = '<span class="uav">' + esc(S.user.initials || initials(S.user.name)) + '</span><div class="me-t"><div class="un">' + esc(S.user.name) +
     '</div><div class="ur">' + esc(S.user.role) + (S.mode === 'demo' ? ' · démo' : '') + '</div></div>' +
     (S.mode === 'sp' ? '<button type="button" class="lb" data-act="logout" title="Se déconnecter">↗</button>' : '');
 }
-function go(view, extra) {
-  UI.view = view;
-  if (extra) Object.assign(UI, extra);
-  render();
-  window.scrollTo(0, 0);
-}
+function go(view, extra) { UI.view = view; if (extra) Object.assign(UI, extra); render(); window.scrollTo(0, 0); }
 function render() {
   renderNav();
-  var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, matrix: vMatrix, risks: vRisks, settings: vSettings }[UI.view] || vDashboard;
+  var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, matrix: vMatrix, risks: vRisks, report: vReport, settings: vSettings }[UI.view] || vDashboard;
   $('vc').innerHTML = (S.mode === 'demo' ? '<div class="demo-bar">Mode démonstration — données fictives enregistrées uniquement dans ce navigateur</div>' : '') + v();
 }
 
 // ═══════════════════════════════════════════════════════════════════
 //  1. TABLEAU DE BORD
 // ═══════════════════════════════════════════════════════════════════
-function years() {
-  var ys = {}; S.plan.forEach(function (a) { ys[a.year] = 1; }); ys[new Date().getFullYear()] = 1;
-  return Object.keys(ys).sort().reverse();
-}
+function years() { var ys = {}; S.plan.forEach(function (a) { ys[a.year] = 1; }); ys[new Date().getFullYear()] = 1; return Object.keys(ys).sort().reverse(); }
 function filteredAudits() {
   return S.plan.filter(function (a) {
     if (UI.f.year && String(a.year) !== UI.f.year) return false;
     if (UI.f.auditor && (a.auditors || []).indexOf(UI.f.auditor) < 0) return false;
     return true;
-  }).sort(function (a, b) { return a.type === 'Other' ? 1 : b.type === 'Other' ? -1 : a.title.localeCompare(b.title); });
+  }).sort(function (a, b) {
+    if (a.type === 'Other' && b.type !== 'Other') return 1;
+    if (b.type === 'Other' && a.type !== 'Other') return -1;
+    return (a.period || 'Q9').localeCompare(b.period || 'Q9') || a.title.localeCompare(b.title);
+  });
 }
 function vDashboard() {
   var list = filteredAudits(), audits = list.filter(function (a) { return a.type !== 'Other'; });
-  var cnt = { todo: 0, wip: 0, done: 0 };
-  audits.forEach(function (a) { cnt[auditStatus(a)]++; });
+  var cnt = { todo: 0, wip: 0, done: 0 }; audits.forEach(function (a) { cnt[auditStatus(a)]++; });
   var op = {}; audits.forEach(function (a) { if (a.opinion) op[a.opinion] = (op[a.opinion] || 0) + 1; });
   var openAct = S.actions.filter(function (x) { return x.status === 'open' && list.some(function (a) { return a.id === x.auditId; }); }).length;
-  var pct = audits.length ? Math.round(cnt.done / audits.length * 100) : 0;
-
-  var filters = '<label>Année <select data-f="year"><option value="">Toutes</option>' +
-    years().map(function (y) { return '<option' + (UI.f.year === y ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></label>' +
-    '<label>Auditeur <select data-f="auditor"><option value="">Tous</option>' +
-    S.users.filter(function (u) { return u.role !== 'viewer'; }).map(function (u) { return '<option value="' + esc(u.id) + '"' + (UI.f.auditor === u.id ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') +
-    '</select></label>';
+  var pc = audits.length ? Math.round(cnt.done / audits.length * 100) : 0;
+  var filters = '<label>Année <select data-f="year">' + opts(years(), UI.f.year, 'Toutes') + '</select></label>' +
+    '<label>Auditeur <select data-f="auditor">' + opts(S.users.filter(function (u) { return u.role !== 'viewer'; }).map(function (u) { return { v: u.id, l: u.name }; }), UI.f.auditor, 'Tous') + '</select></label>';
   var h = pageHead('Tableau de bord', 'Statut et résultats des missions' + (UI.f.year ? ' ' + UI.f.year : ''), '<div class="flt">' + filters + '</div>');
-
-  h += '<div class="kpis">' + kpi(audits.length, 'Audits', '', pct + ' % réalisés') + kpi(cnt.todo, 'Non démarrés', 'todo') + kpi(cnt.wip, 'En cours', 'wip') + kpi(cnt.done, 'Faits', 'done') + kpi(openAct, 'Actions ouvertes', 'red') + '</div>';
-
+  h += '<div class="kpis">' + kpi(audits.length, 'Audits', '', pc + ' % réalisés') + kpi(cnt.todo, 'Non démarrés', 'todo') + kpi(cnt.wip, 'En cours', 'wip') + kpi(cnt.done, 'Faits', 'done') + kpi(openAct, 'Actions ouvertes', 'red') + '</div>';
   var totOp = AF2.OPINIONS.reduce(function (s, o) { return s + (op[o.k] || 0); }, 0);
-  h += '<div class="card"><div class="ch"><h2>Opinions d\'audit</h2><span class="muted sm">' + totOp + ' rapport(s) émis</span></div>' +
-    '<div class="opbar">' + AF2.OPINIONS.map(function (o) { return '<div class="opc ' + o.c + '"><b>' + (op[o.k] || 0) + '</b><span>' + o.l + '</span></div>'; }).join('') + '</div></div>';
-
-  h += '<div class="card"><div class="ch"><h2>Missions</h2><span class="muted sm">Cliquez sur une mission pour ouvrir son workflow</span></div><table class="tb"><thead><tr><th>Mission</th><th>Type</th><th>Équipe</th><th>Avancement</th><th>Statut</th><th>Opinion</th><th class="r">Actions</th></tr></thead><tbody>';
-  if (!list.length) h += '<tr><td colspan="7" class="empty">Aucune mission pour ces filtres.</td></tr>';
+  h += '<div class="card"><div class="ch"><h2>Opinions d\'audit</h2><span class="muted sm">' + totOp + ' rapport(s) émis</span></div><div class="opbar">' +
+    AF2.OPINIONS.map(function (o) { return '<div class="opc ' + o.c + '"><b>' + (op[o.k] || 0) + '</b><span>' + o.l + '</span></div>'; }).join('') + '</div></div>';
+  h += '<div class="card"><div class="ch"><h2>Missions</h2><span class="muted sm">Cliquez sur une mission pour ouvrir son workflow</span></div><table class="tb"><thead><tr><th>Mission</th><th>Période</th><th>Type</th><th>Équipe</th><th>Avancement</th><th>Statut</th><th>Opinion</th><th class="r">Actions</th></tr></thead><tbody>';
+  if (!list.length) h += '<tr><td colspan="8" class="empty">Aucune mission pour ces filtres.</td></tr>';
   list.forEach(function (a) {
     var st = auditStatus(a), d = S.auditData[a.id];
     var nDone = d ? d.steps.filter(function (s) { return s.status === 'done'; }).length : 0;
-    var prog = a.type === 'Other' ? '<span class="muted sm">Hors workflow</span>' :
-      '<div class="progw"><div class="prog">' + AF2.STEPS.map(function (s, i) { var k = d ? d.steps[i].status : 'todo'; return '<span class="pg pg-' + k + '" title="' + s + ' : ' + statusLabel(k) + '"></span>'; }).join('') + '</div><span class="muted sm">' + nDone + '/6</span></div>';
+    var prog = a.type === 'Other' ? '<span class="muted sm">Hors workflow</span>' : '<div class="progw"><div class="prog">' + AF2.STEPS.map(function (s, i) {
+      var k = d ? d.steps[i].status : 'todo'; return '<span class="pg pg-' + k + '" title="' + s + ' : ' + statusLabel(k) + '"></span>'; }).join('') + '</div><span class="muted sm">' + nDone + '/6</span></div>';
     var oa = S.actions.filter(function (x) { return x.auditId === a.id && x.status === 'open'; }).length;
-    var click = a.type === 'Other' ? '' : ' class="clk" data-open="' + a.id + '"';
-    h += '<tr' + click + '><td><div class="tt">' + esc(a.title) + '</div><div class="muted sm">' + esc(scopeOf(a)) + '</div></td>' +
+    var rs = a.type === 'Process' ? risksCoveredByAudit(a) : [];
+    h += '<tr' + (a.type === 'Other' ? '' : ' class="clk" data-open="' + a.id + '"') + '><td><div class="tt">' + esc(a.title) + '</div><div class="muted sm">' + esc(scopeOf(a)) +
+      (rs.length ? ' ' + rs.map(bRiskRef).join('') : '') + '</div></td><td class="nowrap sm">' + esc(periodOf(a)) + '</td>' +
       '<td><span class="ty ty-' + a.type + '">' + a.type + '</span></td><td>' + avatars(a.auditors) + '</td><td>' + prog + '</td><td>' + bStatus(st) + '</td><td>' +
       (a.type === 'Other' ? '' : bOpinion(a.opinion)) + '</td><td class="r">' + (oa ? '<span class="cnt-red">' + oa + '</span>' : '<span class="muted">0</span>') + '</td></tr>';
   });
@@ -138,15 +142,16 @@ function vDashboard() {
 //  2. PLAN D'AUDIT
 // ═══════════════════════════════════════════════════════════════════
 function vPlan() {
-  var list = S.plan.slice().sort(function (a, b) { return b.year - a.year || a.title.localeCompare(b.title); });
+  var list = S.plan.slice().sort(function (a, b) { return b.year - a.year || (a.period || 'Q9').localeCompare(b.period || 'Q9') || a.title.localeCompare(b.title); });
   var h = pageHead('Plan d\'audit', 'Les missions Process alimentent la Risk Matrix ; les missions BU alimentent les plans d\'action', canEdit() ? '<button type="button" class="bp" data-act="plan-new">+ Nouvelle mission</button>' : '');
-  h += '<div class="card"><table class="tb"><thead><tr><th>Année</th><th>Mission</th><th>Type</th><th>Périmètre</th><th>Équipe</th><th>Statut</th><th></th></tr></thead><tbody>';
-  if (!list.length) h += '<tr><td colspan="7" class="empty">Aucune mission. Créez la première mission ou lancez la reprise V1 dans Paramètres.</td></tr>';
+  h += '<div class="card"><table class="tb"><thead><tr><th>Période</th><th>Mission</th><th>Type</th><th>Périmètre</th><th>Risques URD</th><th>Équipe</th><th>Statut</th><th></th></tr></thead><tbody>';
+  if (!list.length) h += '<tr><td colspan="8" class="empty">Aucune mission. Créez la première mission ou lancez la reprise V1 dans Paramètres.</td></tr>';
   var lastY = null;
   list.forEach(function (a) {
-    if (a.year !== lastY) { h += '<tr class="grp"><td colspan="7">' + a.year + '</td></tr>'; lastY = a.year; }
-    h += '<tr><td class="muted">' + a.year + '</td><td class="tt">' + esc(a.title) + '</td><td><span class="ty ty-' + a.type + '">' + a.type + '</span></td><td class="sm">' +
-      esc(scopeOf(a)) + '</td><td>' + avatars(a.auditors) + '</td><td>' + bStatus(auditStatus(a)) + '</td>' +
+    if (a.year !== lastY) { h += '<tr class="grp"><td colspan="8">' + a.year + '</td></tr>'; lastY = a.year; }
+    var rs = a.type === 'Process' ? risksCoveredByAudit(a) : [];
+    h += '<tr><td class="sm nowrap">' + esc(a.period || '—') + '</td><td class="tt">' + esc(a.title) + '</td><td><span class="ty ty-' + a.type + '">' + a.type + '</span></td><td class="sm">' +
+      esc(scopeOf(a)) + '</td><td>' + (rs.length ? rs.map(bRiskRef).join('') : '<span class="muted">—</span>') + '</td><td>' + avatars(a.auditors) + '</td><td>' + bStatus(auditStatus(a)) + '</td>' +
       '<td class="r nowrap">' + (a.type !== 'Other' ? '<button type="button" class="bs sm" data-open="' + a.id + '">Ouvrir</button> ' : '') +
       (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="plan-edit" data-id="' + a.id + '">✎</button>' : '') + '</td></tr>';
   });
@@ -154,25 +159,27 @@ function vPlan() {
 }
 function planForm(a) {
   var isNew = !a;
-  a = a || { id: uid('ap'), type: 'Process', title: '', year: new Date().getFullYear(), auditors: [], processIds: [], bu: '', category: '', opinion: '', manualStatus: 'todo' };
-  var procs = S.processes.filter(function (p) { return !p.archived; });
+  a = a || { id: uid('ap'), type: 'Process', title: '', year: new Date().getFullYear(), period: '', auditors: [], processIds: [], bu: '', category: '', opinion: '', manualStatus: 'todo', closedAt: '' };
   var body = '<form id="fm" class="fm">' +
-    '<label>Type<select name="type">' + AF2.TYPES.map(function (t) { return '<option' + (a.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></label>' +
-    '<label>Année<input name="year" type="number" min="2020" max="2040" value="' + a.year + '" required></label>' +
+    '<label>Type<select name="type">' + opts(AF2.TYPES, a.type) + '</select></label>' +
+    '<div class="pair"><label>Année<input name="year" type="number" min="2020" max="2040" value="' + a.year + '" required></label><label>Période<select name="period">' + opts(AF2.PERIODS, a.period, '—') + '</select></label></div>' +
     '<label class="full">Intitulé<input name="title" value="' + esc(a.title) + '" required></label>' +
-    '<fieldset class="full" data-show="Process"><legend>Process audités</legend><div class="chk">' +
-    (procs.length ? procs.map(function (p) { return '<label><input type="checkbox" name="proc" value="' + p.id + '"' + (a.processIds.indexOf(p.id) >= 0 ? ' checked' : '') + '>' + esc(p.name) + '</label>'; }).join('') : '<span class="muted">Créez d\'abord les process dans Environnement de risque.</span>') +
-    '</div></fieldset>' +
+    '<fieldset class="full" data-show="Process"><legend>Process audités</legend><div class="chk chk-dom">' +
+    procsByDomain(activeProcs()).map(function (g) {
+      return '<div class="dgp"><div class="dgt">' + esc(g.domain) + '</div>' + g.procs.map(function (p) {
+        return '<label><input type="checkbox" name="proc" value="' + p.id + '"' + (a.processIds.indexOf(p.id) >= 0 ? ' checked' : '') + '>' + esc(p.name) + '</label>'; }).join('') + '</div>';
+    }).join('') + '</div></fieldset>' +
+    '<div class="full info" data-show="Process" id="fm-risks"></div>' +
     '<label class="full" data-show="BU">BU / Entité<input name="bu" value="' + esc(a.bu) + '" placeholder="ex. SBS – India"></label>' +
     '<label data-show="Other">Catégorie<input name="category" value="' + esc(a.category) + '" placeholder="ex. Comité d\'audit"></label>' +
-    '<label data-show="Other">Statut<select name="manualStatus">' + AF2.STEP_STATUS.map(function (s) { return '<option value="' + s.k + '"' + (a.manualStatus === s.k ? ' selected' : '') + '>' + s.l + '</option>'; }).join('') + '</select></label>' +
-    '<fieldset class="full"><legend>Auditeurs</legend><div class="chk">' +
+    '<label data-show="Other">Statut<select name="manualStatus">' + opts(AF2.STEP_STATUS.map(function (s) { return { v: s.k, l: s.l }; }), a.manualStatus) + '</select></label>' +
+    '<fieldset class="full"><legend>Auditeurs</legend><div class="chk chk-row">' +
     S.users.filter(function (u) { return u.role !== 'viewer'; }).map(function (u) { return '<label><input type="checkbox" name="aud" value="' + esc(u.id) + '"' + (a.auditors.indexOf(u.id) >= 0 ? ' checked' : '') + '>' + esc(u.name) + '</label>'; }).join('') +
     '</div></fieldset></form>';
   modal(isNew ? 'Nouvelle mission' : 'Modifier la mission', body, async function () {
     var f = $('fm'); if (!f.reportValidity()) return false;
     var fd = new FormData(f);
-    a.type = fd.get('type'); a.year = parseInt(fd.get('year')); a.title = fd.get('title').trim();
+    a.type = fd.get('type'); a.year = parseInt(fd.get('year')); a.period = fd.get('period'); a.title = fd.get('title').trim();
     a.processIds = a.type === 'Process' ? fd.getAll('proc') : [];
     a.bu = a.type === 'BU' ? fd.get('bu').trim() : '';
     a.category = a.type === 'Other' ? fd.get('category').trim() : '';
@@ -182,97 +189,251 @@ function planForm(a) {
   }, isNew ? null : async function () {
     var n = S.actions.filter(function (x) { return x.auditId === a.id; }).length;
     if (!confirm('Supprimer « ' + a.title + ' » ?' + (n ? '\n' + n + ' action(s) rattachée(s) deviendront legacy.' : ''))) return false;
-    for (var i = 0; i < S.actions.length; i++) if (S.actions[i].auditId === a.id) { var x = clone(S.actions[i]); x.auditId = ''; await Store.save('actions', x); }
+    for (var i = 0; i < S.actions.length; i++) if (S.actions[i].auditId === a.id) { var x = clone(S.actions[i]); x.level = actionLevel(x); x.auditId = ''; x.findingId = ''; await Store.save('actions', x); }
     await Store.remove('plan', a.id); toast('Mission supprimée'); render();
   });
-  var sync = function () { var t = $('fm').type.value; document.querySelectorAll('#fm [data-show]').forEach(function (el) { el.style.display = el.dataset.show === t ? '' : 'none'; }); };
-  $('fm').type.addEventListener('change', sync); sync();
+  var f = $('fm');
+  var sync = function () { var t = f.type.value; f.querySelectorAll('[data-show]').forEach(function (el) { el.style.display = el.dataset.show === t ? '' : 'none'; }); };
+  var risksInfo = function () {
+    var pids = Array.prototype.map.call(f.querySelectorAll('[name=proc]:checked'), function (x) { return x.value; });
+    var rs = risksForProcessIds(pids);
+    $('fm-risks').innerHTML = '<b>Risques URD couverts :</b> ' + (rs.length ? rs.map(function (r) { return bRiskRef(r) + ' ' + esc(r.title); }).join(' · ') : '<span class="muted">aucun (selon le rattachement risques / process)</span>');
+  };
+  f.type.addEventListener('change', sync); f.addEventListener('change', function (e) { if (e.target.name === 'proc') risksInfo(); });
+  sync(); risksInfo();
 }
 
 // ═══════════════════════════════════════════════════════════════════
 //  3. WORKFLOW (6 étapes)
 // ═══════════════════════════════════════════════════════════════════
 var STEP_ICONS = ['🚀', '🎙', '📋', '🧪', '📄', '✅'];
+var STEP_HELP = [
+  'Préparation et lancement de la mission.',
+  'Inventaire des contrôles identifiés lors des interviews, par process. Un contrôle inexistant est à mettre en place (design) : il n\'est pas testé et remonte en finding.',
+  'Définition des tests : un test peut couvrir plusieurs contrôles, un contrôle peut être couvert par plusieurs tests.',
+  'Résultat de chaque test. Un contrôle est à renforcer dès qu\'un de ses tests est en Fail.',
+  'Opinion sur le process et findings (niveau High / Medium / Low). Passer cette étape à « Fait » clôture l\'audit et fige la maîtrise initiale (Mi).',
+  'Actions rattachées aux findings, avec owner, e-mail et échéance. Un contrôle passe au vert quand 100 % de ses actions sont clôturées.'
+];
 function vAudit() {
   var a = auditById(UI.auditId);
   if (!a) return '<p>Mission introuvable.</p>';
   var d = Store.getAudit(a.id), s = UI.step, st = d.steps[s];
+  var rs = risksCoveredByAudit(a);
   var h = '<button type="button" class="back" data-nav="dashboard">← Tableau de bord</button>';
-  h += '<div class="ahead card"><div><div class="ah-t"><span class="ty ty-' + a.type + '">' + a.type + '</span><h1>' + esc(a.title) + '</h1></div>' +
-    '<p class="sub">' + esc(scopeOf(a)) + ' · ' + a.year + '</p></div><div class="ah-r">' + avatars(a.auditors) + bStatus(auditStatus(a)) + bOpinion(a.opinion) + '</div></div>';
-
+  h += '<div class="ahead card"><div class="ah-l"><div class="ah-t"><span class="ty ty-' + a.type + '">' + a.type + '</span><h1>' + esc(a.title) + '</h1></div>' +
+    '<p class="sub">' + esc(scopeOf(a)) + ' · ' + esc(periodOf(a)) + (a.closedAt ? ' · clôturé le ' + fmtDate(a.closedAt) : '') + '</p>' +
+    '<div class="ah-risks"><span class="lbl">Risques URD couverts</span>' + (rs.length ? rs.map(function (r) { return '<span class="rpill">' + bRiskRef(r) + esc(r.title) + '</span>'; }).join('') : '<span class="muted sm">Aucun — sélectionnez un Risk # à l\'étape Interviews</span>') + '</div></div>' +
+    '<div class="ah-r">' + avatars(a.auditors) + bStatus(auditStatus(a)) + bOpinion(a.opinion) + '</div></div>';
   h += '<div class="stepper">' + AF2.STEPS.map(function (n, i) {
     var k = d.steps[i].status;
     return '<button type="button" class="stp stp-' + k + (i === s ? ' cur' : '') + '" data-step="' + i + '"><span class="sn">' + (k === 'done' ? '✓' : i + 1) + '</span><span class="sl"><small>Étape ' + (i + 1) + '</small>' + n + '</span>' +
       (d.steps[i].review.validated ? '<span class="rv" title="Revue validée">●</span>' : '') + '</button>';
   }).join('') + '</div>';
-
-  h += '<div class="card"><div class="sh"><h2><span class="sic">' + STEP_ICONS[s] + '</span>' + AF2.STEPS[s] + '</h2><div class="segs" role="group" aria-label="Statut de l\'étape">' +
+  h += '<div class="card"><div class="sh"><div><h2><span class="sic">' + STEP_ICONS[s] + '</span>' + AF2.STEPS[s] + '</h2><p class="sub sm help">' + STEP_HELP[s] + '</p></div><div class="segs" role="group" aria-label="Statut de l\'étape">' +
     AF2.STEP_STATUS.map(function (x) { return '<button type="button" class="seg seg-' + x.k + (st.status === x.k ? ' sel' : '') + '" data-stepstatus="' + x.k + '"' + (canEdit() ? '' : ' disabled') + '>' + x.l + '</button>'; }).join('') + '</div></div>';
+  if (s === 1) h += itwTable(a, d);
   if (s === 2) h += wpTable(a, d);
   if (s === 3) h += testTable(a, d);
-  if (s === 4) h += '<div class="blk"><h3>Opinion sur le process</h3><div class="opsel">' + AF2.OPINIONS.map(function (o) {
-    return '<button type="button" class="op ' + o.c + (a.opinion === o.k ? ' sel' : '') + '" data-opinion="' + o.k + '"' + (canEdit() ? '' : ' disabled') + '>' + o.l + '</button>';
-  }).join('') + '</div><p class="muted sm">L\'opinion est remontée dans le tableau de bord.</p></div>';
+  if (s === 4) h += reportBlock(a, d);
   if (s === 5) h += actTable(a, d);
   h += '<div class="two">' + docsBlock(st) + reviewBlock(st) + '</div></div>';
   return h;
 }
 
-function wpTable(a, d) {
+function itwTable(a, d) {
   var ed = canEdit();
-  var h = '<div class="blk"><h3>Work Program</h3><table class="tb wp"><thead><tr><th style="width:10%">Contrôle #</th><th style="width:30%">Description du contrôle</th><th style="width:14%">Owner</th><th style="width:8%">Test #</th><th>Description du test</th><th style="width:7%"></th></tr></thead><tbody>';
-  if (!d.controls.length) h += '<tr><td colspan="6" class="empty">Aucun contrôle. Cliquez sur « + Contrôle » pour commencer.</td></tr>';
-  d.controls.forEach(function (c, ci) {
-    var n = Math.max(c.tests.length, 1);
-    for (var ti = 0; ti < n; ti++) {
-      var t = c.tests[ti];
-      h += '<tr' + (ti === 0 ? ' class="cfirst"' : '') + '>';
-      if (ti === 0) h += '<td rowspan="' + n + '">' + inp('c', ci, null, 'code', c.code, ed) + '</td><td rowspan="' + n + '">' + inp('c', ci, null, 'desc', c.desc, ed, true) + '</td><td rowspan="' + n + '">' + inp('c', ci, null, 'owner', c.owner, ed) + '</td>';
-      if (t) h += '<td>' + inp('t', ci, ti, 'code', t.code, ed) + '</td><td>' + inp('t', ci, ti, 'desc', t.desc, ed, true) + '</td>';
-      else h += '<td colspan="2" class="muted sm">Aucun test</td>';
-      h += '<td class="nowrap">' + (ed ? (t ? '<button type="button" class="ic" title="Supprimer le test" data-act="t-del" data-c="' + ci + '" data-t="' + ti + '">−</button>' : '') +
-        (ti === n - 1 ? '<button type="button" class="ic" title="Ajouter un test" data-act="t-add" data-c="' + ci + '">+T</button><button type="button" class="ic dg" title="Supprimer le contrôle" data-act="c-del" data-c="' + ci + '">✕</button>' : '') : '') + '</td></tr>';
+  var groups = (a.processIds || []).slice();
+  d.controls.forEach(function (c) { if (groups.indexOf(c.processId) < 0) groups.push(c.processId); });
+  var nDesign = d.controls.filter(function (c) { return !c.existing; }).length;
+  var h = '<div class="blk"><div class="ch"><h3>Contrôles identifiés</h3><div class="mini"><span class="m-todo">' + d.controls.length + ' contrôle(s)</span>' +
+    (nDesign ? '<span class="m-red">' + nDesign + ' à mettre en place</span>' : '') + '</div></div>' + xlBar();
+  var riskOpts = sortedRisks().map(function (r) { return { v: r.id, l: (r.ref ? r.ref + ' – ' : '') + r.title }; });
+  if (!riskOpts.length) h += '<div class="alert">Aucun risque URD défini : saisissez-les dans Environnement de risque pour pouvoir renseigner le Risk #.</div>';
+  if (!groups.length) h += '<p class="empty">Aucun process sur cette mission. Ajoutez un process ci-dessous.</p>';
+  groups.forEach(function (pid) {
+    var rows = d.controls.map(function (c, i) { return { c: c, i: i }; }).filter(function (x) { return x.c.processId === pid; });
+    h += '<div class="pgrp"><div class="pgh"><span class="pgn">' + esc(procName(pid)) + '</span><span class="muted sm">' + rows.length + ' contrôle(s)</span>' +
+      (ed ? '<button type="button" class="bs sm" data-act="c-add" data-p="' + esc(pid) + '">+ Contrôle</button>' : '') + '</div>';
+    if (rows.length) {
+      h += '<div class="tscroll"><table class="tb ed itw"><thead><tr><th>Sous-processus</th><th>Risk #</th><th>Risk description</th><th>Control #</th><th>Existant</th><th>Control description</th><th>Owner</th><th>Type</th><th>Fréquence</th><th></th></tr></thead><tbody>';
+      rows.forEach(function (x) {
+        var c = x.c, i = x.i;
+        h += '<tr class="' + (c.existing ? '' : 'design') + '"><td>' + cin(i, 'subProcess', c.subProcess, ed) + '</td>' +
+          '<td><select data-e="c" data-c="' + i + '" data-k="riskId"' + (ed ? '' : ' disabled') + ' aria-label="Risk #">' + opts(riskOpts, c.riskId, '—') + '</select></td>' +
+          '<td>' + cin(i, 'riskDesc', c.riskDesc, ed, true) + '</td><td>' + cin(i, 'code', c.code, ed) + '</td>' +
+          '<td><select data-e="c" data-c="' + i + '" data-k="existing" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="Existant">' + opts([{ v: '1', l: 'Oui' }, { v: '0', l: 'Non' }], c.existing ? '1' : '0') + '</select>' +
+          (c.existing ? '' : '<div class="di-tag">À mettre en place</div>') + '</td>' +
+          '<td>' + cin(i, 'desc', c.desc, ed, true) + '</td><td>' + cin(i, 'owner', c.owner, ed) + '</td>' +
+          '<td><select data-e="c" data-c="' + i + '" data-k="ctype"' + (ed ? '' : ' disabled') + ' aria-label="Type">' + opts(AF2.CTYPES, c.ctype, '—') + '</select></td>' +
+          '<td><select data-e="c" data-c="' + i + '" data-k="freq"' + (ed ? '' : ' disabled') + ' aria-label="Fréquence">' + opts(AF2.FREQS, c.freq, '—') + '</select></td>' +
+          '<td>' + (ed ? '<button type="button" class="ic dg" title="Supprimer le contrôle" data-act="c-del" data-c="' + i + '">✕</button>' : '') + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
     }
+    h += '</div>';
   });
-  h += '</tbody></table>' + (ed ? '<button type="button" class="bs addrow" data-act="c-add">+ Contrôle</button>' : '') + '</div>';
-  return h;
+  if (ed) {
+    var avail = activeProcs().filter(function (p) { return groups.indexOf(p.id) < 0; });
+    h += '<div class="row"><label class="inl">Ajouter des contrôles pour un autre process <select data-addproc>' +
+      '<option value="">Choisir…</option>' + procsByDomain(avail).map(function (g) { return '<optgroup label="' + esc(g.domain) + '">' + g.procs.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</optgroup>'; }).join('') +
+      '</select></label></div>';
+  }
+  return h + '</div>';
 }
-function inp(kind, ci, ti, field, val, ed, area) {
-  var attrs = ' data-e="' + kind + '" data-c="' + ci + '"' + (ti !== null ? ' data-t="' + ti + '"' : '') + ' data-k="' + field + '"' + (ed ? '' : ' readonly') + ' aria-label="' + field + '"';
+function cin(i, field, val, ed, area) {
+  var attrs = ' data-e="c" data-c="' + i + '" data-k="' + field + '"' + (ed ? '' : ' readonly') + ' aria-label="' + field + '"';
   return area ? '<textarea rows="2"' + attrs + '>' + esc(val) + '</textarea>' : '<input' + attrs + ' value="' + esc(val) + '">';
 }
 
+function ctrlChips(d, ids, auditId) {
+  return ids.map(function (id) {
+    var c = d.controls.find(function (k) { return k.id === id; });
+    if (!c) return '';
+    var st = controlState(auditId, c);
+    return '<span class="chip chip-' + st.state + '" title="' + esc(c.desc + ' — ' + stateLabel(st)) + '">' + esc(c.code || '?') + '</span>';
+  }).join('');
+}
+function wpTable(a, d) {
+  var ed = canEdit();
+  var untested = d.controls.filter(function (c) { return c.existing && !testsForControl(d, c.id).length; });
+  var h = '<div class="blk"><div class="ch"><h3>Programme de tests</h3>' + (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + xlBar();
+  if (!d.controls.length) h += '<div class="alert">Identifiez d\'abord les contrôles à l\'étape Interviews.</div>';
+  else if (untested.length) h += '<div class="alert">' + untested.length + ' contrôle(s) existant(s) sans test : ' + untested.map(function (c) { return '<b>' + esc(c.code || '?') + '</b>'; }).join(', ') + '</div>';
+  h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Description du test</th><th style="width:30%">Contrôles couverts</th><th style="width:7%"></th></tr></thead><tbody>';
+  if (!d.tests.length) h += '<tr><td colspan="4" class="empty">Aucun test. Cliquez sur « Créer un test » et sélectionnez les contrôles à couvrir.</td></tr>';
+  d.tests.forEach(function (t) {
+    h += '<tr><td class="tt">' + esc(t.code) + '</td><td>' + esc(t.desc) + '</td><td><div class="chips">' + (ctrlChips(d, t.controlIds, a.id) || '<span class="muted sm">Aucun</span>') + '</div></td>' +
+      '<td class="r nowrap">' + (ed ? '<button type="button" class="ic" title="Modifier" data-act="t-edit" data-id="' + t.id + '">✎</button><button type="button" class="ic dg" title="Supprimer" data-act="t-del" data-id="' + t.id + '">✕</button>' : '') + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+function ctrlChecklist(d, selected, filterFn, note) {
+  var groups = {};
+  d.controls.forEach(function (c) { if (!filterFn || filterFn(c)) (groups[c.processId] = groups[c.processId] || []).push(c); });
+  var keys = Object.keys(groups);
+  if (!keys.length) return '<span class="muted">' + (note || 'Aucun contrôle disponible.') + '</span>';
+  return keys.map(function (pid) {
+    return '<div class="dgp"><div class="dgt">' + esc(procName(pid)) + '</div>' + groups[pid].map(function (c) {
+      var r = riskById(c.riskId);
+      return '<label><input type="checkbox" name="ctrl" value="' + c.id + '"' + (selected.indexOf(c.id) >= 0 ? ' checked' : '') + '><span><b>' + esc(c.code || '?') + '</b> ' + esc(c.desc) +
+        (r ? ' <span class="muted sm">(' + esc(r.ref || r.title) + ')</span>' : '') + (c.existing ? '' : ' <span class="di-tag">À mettre en place</span>') + '</span></label>';
+    }).join('') + '</div>';
+  }).join('');
+}
+function testForm(a, d, t) {
+  var isNew = !t;
+  t = t || { id: uid('t'), code: 'T' + (d.tests.length + 1), desc: '', controlIds: [], result: '' };
+  var body = '<form id="fm" class="fm"><label>Test #<input name="code" value="' + esc(t.code) + '" required></label><span></span>' +
+    '<label class="full">Description du test<textarea name="desc" rows="3" required placeholder="Procédure, échantillon, preuves attendues…">' + esc(t.desc) + '</textarea></label>' +
+    '<fieldset class="full"><legend>Contrôles couverts (contrôles existants identifiés en Interviews)</legend><div class="chk chk-dom">' +
+    ctrlChecklist(d, t.controlIds, function (c) { return c.existing; }, 'Aucun contrôle existant : complétez l\'étape Interviews.') + '</div></fieldset></form>';
+  modal(isNew ? 'Créer un test' : 'Modifier le test', body, async function () {
+    var f = $('fm'); if (!f.reportValidity()) return false;
+    var fd = new FormData(f), ids = fd.getAll('ctrl');
+    if (!ids.length) { toast('Sélectionnez au moins un contrôle'); return false; }
+    t.code = fd.get('code').trim(); t.desc = fd.get('desc').trim(); t.controlIds = ids;
+    var i = d.tests.findIndex(function (x) { return x.id === t.id; });
+    if (i >= 0) d.tests[i] = t; else d.tests.push(t);
+    await Store.saveAudit(a.id); render();
+  });
+}
 function testTable(a, d) {
-  var rows = [];
-  d.controls.forEach(function (c, ci) { c.tests.forEach(function (t, ti) { rows.push({ c: c, t: t, ci: ci, ti: ti }); }); });
-  var pass = rows.filter(function (r) { return r.t.result === 'Pass'; }).length, fail = rows.filter(function (r) { return r.t.result === 'Fail'; }).length;
-  var h = '<div class="blk"><div class="ch"><h3>Résultats des tests</h3><div class="mini"><span class="m-pass">' + pass + ' Pass</span><span class="m-fail">' + fail + ' Fail</span><span class="m-todo">' + (rows.length - pass - fail) + ' à tester</span></div></div>';
-  if (!rows.length) return h + '<p class="empty">Définissez d\'abord les contrôles et tests à l\'étape Work Program.</p></div>';
-  h += '<table class="tb"><thead><tr><th style="width:10%">Test #</th><th style="width:34%">Contrôle</th><th>Test</th><th style="width:150px">Résultat</th></tr></thead><tbody>';
-  rows.forEach(function (r) {
-    h += '<tr><td class="tt">' + esc(r.t.code) + '</td><td><span class="code">' + esc(r.c.code) + '</span> ' + esc(r.c.desc) + '</td><td class="sm">' + esc(r.t.desc) + '</td><td><div class="pf">' +
-      ['Pass', 'Fail'].map(function (v) { return '<button type="button" class="pf-' + v + (r.t.result === v ? ' sel' : '') + '" data-result="' + v + '" data-c="' + r.ci + '" data-t="' + r.ti + '"' + (canEdit() ? '' : ' disabled') + '>' + v + '</button>'; }).join('') +
+  var pass = d.tests.filter(function (t) { return t.result === 'Pass'; }).length, fail = d.tests.filter(function (t) { return t.result === 'Fail'; }).length;
+  var h = '<div class="blk"><div class="ch"><h3>Résultats des tests</h3><div class="mini"><span class="m-pass">' + pass + ' Pass</span><span class="m-fail">' + fail + ' Fail</span><span class="m-todo">' + (d.tests.length - pass - fail) + ' à tester</span></div></div>';
+  if (!d.tests.length) return h + '<p class="empty">Définissez d\'abord les tests à l\'étape Work Program.</p></div>';
+  h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Test</th><th style="width:26%">Contrôles couverts</th><th style="width:150px">Résultat</th></tr></thead><tbody>';
+  d.tests.forEach(function (t) {
+    h += '<tr><td class="tt">' + esc(t.code) + '</td><td class="sm">' + esc(t.desc) + '</td><td><div class="chips">' + ctrlChips(d, t.controlIds, a.id) + '</div></td><td><div class="pf">' +
+      ['Pass', 'Fail'].map(function (v) { return '<button type="button" class="pf-' + v + (t.result === v ? ' sel' : '') + '" data-result="' + v + '" data-id="' + t.id + '"' + (canEdit() ? '' : ' disabled') + '>' + v + '</button>'; }).join('') +
       '</div></td></tr>';
   });
   return h + '</tbody></table></div>';
 }
 
+function reportBlock(a, d) {
+  var ed = canEdit();
+  var h = '<div class="blk"><h3>Opinion sur le process</h3><div class="opsel">' + AF2.OPINIONS.map(function (o) {
+    return '<button type="button" class="op ' + o.c + (a.opinion === o.k ? ' sel' : '') + '" data-opinion="' + o.k + '"' + (ed ? '' : ' disabled') + '>' + o.l + '</button>';
+  }).join('') + '</div></div>';
+  var pending = d.controls.filter(function (c) { return controlState(a.id, c).noFinding; });
+  h += '<div class="blk"><div class="ch"><h3>Findings</h3>' + (ed ? '<button type="button" class="bs" data-act="f-new">+ Finding</button>' : '') + '</div>';
+  if (pending.length) {
+    h += '<div class="sugg"><div class="sugg-t">Contrôles défaillants sans finding</div>' + pending.map(function (c) {
+      var st = controlState(a.id, c);
+      return '<div class="sugg-r">' + dot(st.base) + '<span class="code">' + esc(c.code || '?') + '</span><span class="grow">' + esc(c.desc) + '</span><span class="muted sm">' + AF2.CSTATE[st.base] + '</span>' +
+        (ed ? '<button type="button" class="bs sm" data-act="f-from" data-c="' + c.id + '">Créer le finding</button>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+  h += '<table class="tb"><thead><tr><th style="width:6%">#</th><th>Finding</th><th style="width:9%">Niveau</th><th style="width:14%">Type</th><th style="width:16%">Contrôles</th><th style="width:9%" class="r">Actions</th><th style="width:5%"></th></tr></thead><tbody>';
+  if (!d.findings.length) h += '<tr><td colspan="7" class="empty">Aucun finding.</td></tr>';
+  d.findings.forEach(function (f) {
+    var acts = S.actions.filter(function (x) { return x.auditId === a.id && x.findingId === f.id; });
+    var open = acts.filter(function (x) { return x.status === 'open'; }).length;
+    h += '<tr><td class="tt">' + esc(f.code) + '</td><td><div class="tt">' + esc(f.title) + '</div>' + (f.desc ? '<div class="muted sm">' + esc(f.desc) + '</div>' : '') + '</td>' +
+      '<td>' + bLevel(f.level) + '</td><td><span class="ft ft-' + f.type + '">' + ftypeLabel(f.type) + '</span></td><td><div class="chips">' + ctrlChips(d, f.controlIds, a.id) + '</div></td>' +
+      '<td class="r">' + (acts.length ? (open ? '<span class="cnt-red">' + open + '</span> / ' : '') + acts.length : '<span class="warn">0</span>') + '</td>' +
+      '<td>' + (ed ? '<button type="button" class="ic" title="Modifier" data-act="f-edit" data-id="' + f.id + '">✎</button>' : '') + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+function findingForm(a, d, f) {
+  var isNew = !f || !d.findings.some(function (x) { return x.id === f.id; });
+  f = f || { id: uid('f'), code: 'F' + (d.findings.length + 1), title: '', desc: '', type: 'operating', level: 'medium', controlIds: [] };
+  var body = '<form id="fm" class="fm"><div class="pair"><label>Finding #<input name="code" value="' + esc(f.code) + '" required></label>' +
+    '<label>Niveau<select name="level">' + opts(AF2.LEVELS.map(function (x) { return { v: x.k, l: x.l }; }), f.level) + '</select></label></div>' +
+    '<label>Type<select name="type">' + opts(AF2.FTYPES.map(function (x) { return { v: x.k, l: x.l }; }), f.type) + '</select></label>' +
+    '<label class="full">Intitulé<input name="title" value="' + esc(f.title) + '" required></label>' +
+    '<label class="full">Constat<textarea name="desc" rows="3">' + esc(f.desc) + '</textarea></label>' +
+    '<fieldset class="full"><legend>Contrôle(s) défaillant(s)</legend><div class="chk chk-dom">' + ctrlChecklist(d, f.controlIds) + '</div></fieldset></form>';
+  modal(isNew ? 'Nouveau finding' : 'Modifier le finding', body, async function () {
+    var fm = $('fm'); if (!fm.reportValidity()) return false;
+    var fd = new FormData(fm);
+    f.code = fd.get('code').trim(); f.level = fd.get('level'); f.type = fd.get('type'); f.title = fd.get('title').trim(); f.desc = fd.get('desc').trim(); f.controlIds = fd.getAll('ctrl');
+    var i = d.findings.findIndex(function (x) { return x.id === f.id; });
+    if (i >= 0) d.findings[i] = f; else d.findings.push(f);
+    await Store.saveAudit(a.id); render();
+  }, isNew ? null : async function () {
+    var n = S.actions.filter(function (x) { return x.findingId === f.id; }).length;
+    if (!confirm('Supprimer le finding ' + f.code + ' ?' + (n ? '\n' + n + ' action(s) seront détachées.' : ''))) return false;
+    for (var i = 0; i < S.actions.length; i++) if (S.actions[i].findingId === f.id) { var x = clone(S.actions[i]); x.level = f.level; x.findingId = ''; await Store.save('actions', x); }
+    d.findings = d.findings.filter(function (x) { return x.id !== f.id; });
+    await Store.saveAudit(a.id); render();
+  });
+}
+
+function actionControlIds(x) {
+  var ids = (x.controlIds || []).slice();
+  if (x.findingId) { var f = findFinding(x.auditId, x.findingId); if (f) f.controlIds.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); }); }
+  return ids;
+}
 function actTable(a, d) {
   var acts = S.actions.filter(function (x) { return x.auditId === a.id; });
-  var failNo = d.controls.filter(function (c) { return controlState(c).failNoAction; });
-  var h = '<div class="blk"><h3>Plans d\'action</h3>';
-  if (failNo.length) h += '<div class="alert">⚠ ' + failNo.length + ' contrôle(s) en échec sans action : ' + failNo.map(function (c) { return '<b>' + esc(c.code) + '</b>'; }).join(', ') + '</div>';
-  h += '<table class="tb"><thead><tr><th style="width:28%">Contrôle</th><th>Action</th><th style="width:14%">Owner</th><th style="width:10%">Échéance</th><th style="width:10%">Statut</th><th style="width:5%"></th></tr></thead><tbody>';
-  if (!acts.length) h += '<tr><td colspan="6" class="empty">Aucune action.</td></tr>';
+  var noAct = d.controls.filter(function (c) { return controlState(a.id, c).noAction; });
+  var noActF = d.findings.filter(function (f) { return !acts.some(function (x) { return x.findingId === f.id; }); });
+  var h = '<div class="blk"><div class="ch"><h3>Plans d\'action</h3><div class="row0">' +
+    (canEdit() && acts.some(function (x) { return x.status === 'open'; }) ? '<button type="button" class="bs" data-act="rm-audit" data-audit="' + a.id + '">✉ Relancer les owners</button>' : '') +
+    (canEdit() ? '<button type="button" class="bp" data-act="ac-new" data-audit="' + a.id + '">+ Action</button>' : '') + '</div></div>';
+  if (noActF.length) h += '<div class="alert">⚠ ' + noActF.length + ' finding(s) sans action : ' + noActF.map(function (f) { return '<b>' + esc(f.code) + '</b>'; }).join(', ') + '</div>';
+  if (noAct.length) h += '<div class="alert">⚠ ' + noAct.length + ' contrôle(s) défaillant(s) sans action : ' + noAct.map(function (c) { return '<b>' + esc(c.code || '?') + '</b>'; }).join(', ') + '</div>';
+  h += '<table class="tb"><thead><tr><th style="width:18%">Finding</th><th style="width:8%">Niveau</th><th style="width:12%">Contrôles</th><th>Action</th><th style="width:15%">Owner</th><th style="width:9%">Échéance</th><th style="width:9%">Statut</th><th style="width:5%"></th></tr></thead><tbody>';
+  if (!acts.length) h += '<tr><td colspan="8" class="empty">Aucune action.</td></tr>';
   acts.forEach(function (x) {
-    var cs = (x.controlIds || []).map(function (id) { var c = d.controls.find(function (k) { return k.id === id; }); return c ? '<span class="code">' + esc(c.code) + '</span> ' + esc(c.desc) : ''; }).filter(Boolean).join('<br>');
-    h += '<tr><td class="sm">' + (cs || '<span class="muted">Non rattachée</span>') + '</td><td>' + esc(x.title) + '</td><td>' + esc(x.owner) + '</td><td class="nowrap">' + esc(x.due) + '</td><td>' + bAct(x) + '</td>' +
+    var f = x.findingId ? findFinding(a.id, x.findingId) : null;
+    h += '<tr><td class="sm">' + (f ? '<b>' + esc(f.code) + '</b> ' + esc(f.title) : '<span class="muted">—</span>') + '</td><td>' + bLevel(actionLevel(x)) + '</td><td><div class="chips">' + (ctrlChips(d, actionControlIds(x), a.id) || '<span class="muted sm">—</span>') + '</div></td>' +
+      '<td>' + esc(x.title) + '</td><td class="sm">' + ownerCell(x) + '</td><td class="nowrap sm">' + esc(x.due) + '</td><td>' + bAct(x) + '</td>' +
       '<td>' + (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="ac-edit" data-id="' + x.id + '">✎</button>' : '') + '</td></tr>';
   });
-  return h + '</tbody></table>' + (canEdit() ? '<button type="button" class="bs addrow" data-act="ac-new" data-audit="' + a.id + '">+ Action</button>' : '') + '</div>';
+  return h + '</tbody></table></div>';
 }
-function bAct(x) { return x.status === 'open' ? '<span class="st st-open">Ouverte</span>' : '<span class="st st-closed">Clôturée</span>'; }
+function ownerCell(x) {
+  return esc(x.owner) + (x.ownerEmail ? '<div class="muted">' + esc(x.ownerEmail) + '</div>' : (x.status === 'open' ? '<div class="warn sm">e-mail manquant</div>' : '')) +
+    (x.reminders && x.reminders.length ? '<div class="rmd">✉ relancé le ' + fmtDate(x.reminders[x.reminders.length - 1]) + (x.reminders.length > 1 ? ' (' + x.reminders.length + '×)' : '') + '</div>' : '');
+}
+function bAct(x) {
+  if (x.status !== 'open') return '<span class="st st-closed" title="' + (x.closedAt ? 'Clôturée le ' + fmtDate(x.closedAt) : '') + '">Clôturée</span>';
+  return actionLate(x) ? '<span class="st st-open">En retard</span>' : '<span class="st st-wip">Ouverte</span>';
+}
 
 function docIcon(n) { var e = (n || '').split('.').pop().toLowerCase(); return { pdf: '📕', ppt: '📙', pptx: '📙', xls: '📗', xlsx: '📗', doc: '📘', docx: '📘' }[e] || '📄'; }
 function docsBlock(st) {
@@ -280,8 +441,7 @@ function docsBlock(st) {
   if (!st.docs.length) h += '<li class="none">Aucun document pour cette étape</li>';
   st.docs.forEach(function (doc, i) {
     h += '<li><span class="di">' + docIcon(doc.name) + '</span><div class="dt">' + (doc.url ? '<a href="' + esc(doc.url) + '" target="_blank" rel="noopener">' + esc(doc.name) + '</a>' : esc(doc.name)) +
-      '<div class="muted sm">' + esc(doc.by) + (doc.date ? ' · ' + esc(doc.date) : '') + '</div></div>' +
-      (canEdit() ? '<button type="button" class="ic dg" title="Retirer" data-act="doc-del" data-i="' + i + '">✕</button>' : '') + '</li>';
+      '<div class="muted sm">' + esc(doc.by) + (doc.date ? ' · ' + esc(doc.date) : '') + '</div></div>' + (canEdit() ? '<button type="button" class="ic dg" title="Retirer" data-act="doc-del" data-i="' + i + '">✕</button>' : '') + '</li>';
   });
   h += '</ul>';
   if (canEdit()) h += '<div class="row"><label class="bs file">⤒ Déposer des fichiers<input type="file" multiple data-upload hidden></label><button type="button" class="bs" data-act="doc-link">🔗 Ajouter un lien</button></div>';
@@ -297,128 +457,172 @@ function reviewBlock(st) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-//  4. PLANS D'ACTION
+//  4. PLANS D'ACTION (+ relances)
 // ═══════════════════════════════════════════════════════════════════
-function vActions() {
+function filteredActions() {
   var f = UI.af, q = f.q.toLowerCase();
-  var list = S.actions.filter(function (x) {
-    if (f.status && x.status !== f.status) return false;
+  return S.actions.filter(function (x) {
+    if (f.status === 'late' && !actionLate(x)) return false;
+    if (f.status && f.status !== 'late' && x.status !== f.status) return false;
     if (f.source === 'legacy' && x.auditId) return false;
     if (f.source === 'audit' && !x.auditId) return false;
     if (f.audit && x.auditId !== f.audit) return false;
-    if (q && (x.title + ' ' + x.owner).toLowerCase().indexOf(q) < 0) return false;
+    if (f.level && actionLevel(x) !== f.level) return false;
+    if (q && (x.title + ' ' + x.owner + ' ' + (x.ownerEmail || '')).toLowerCase().indexOf(q) < 0) return false;
     return true;
-  });
-  var nOpen = S.actions.filter(function (x) { return x.status === 'open'; }).length;
-  var nLeg = S.actions.filter(function (x) { return !x.auditId; }).length;
-  var h = pageHead('Plans d\'action', 'Une action ouverte rattachée à un contrôle le fait passer au rouge dans la Risk Matrix', canEdit() ? '<button type="button" class="bp" data-act="ac-new">+ Nouvelle action</button>' : '');
-  h += '<div class="kpis">' + kpi(S.actions.length, 'Actions') + kpi(nOpen, 'Ouvertes', 'red') + kpi(S.actions.length - nOpen, 'Clôturées', 'done') + kpi(nLeg, 'Legacy', 'todo') + '</div>';
-  h += '<div class="flt card"><label>Statut <select data-af="status"><option value="">Tous</option><option value="open"' + (f.status === 'open' ? ' selected' : '') + '>Ouvertes</option><option value="closed"' + (f.status === 'closed' ? ' selected' : '') + '>Clôturées</option></select></label>' +
-    '<label>Origine <select data-af="source"><option value="">Toutes</option><option value="audit"' + (f.source === 'audit' ? ' selected' : '') + '>Audits</option><option value="legacy"' + (f.source === 'legacy' ? ' selected' : '') + '>Legacy</option></select></label>' +
-    '<label>Audit <select data-af="audit"><option value="">Tous</option>' + S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return '<option value="' + a.id + '"' + (f.audit === a.id ? ' selected' : '') + '>' + esc(a.title) + '</option>'; }).join('') + '</select></label>' +
-    '<label class="grow">Recherche <input data-af="q" value="' + esc(f.q) + '" placeholder="Action, owner…"></label></div>';
-  h += '<div class="card"><table class="tb"><thead><tr><th>Action</th><th>Audit</th><th>Contrôle</th><th>Owner</th><th>Échéance</th><th>Statut</th><th></th></tr></thead><tbody>';
-  if (!list.length) h += '<tr><td colspan="7" class="empty">Aucune action pour ces filtres.</td></tr>';
+  }).sort(function (a, b) { return (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (actionDue(a) || '9').localeCompare(actionDue(b) || '9'); });
+}
+function vActions() {
+  var f = UI.af, list = filteredActions();
+  var nOpen = S.actions.filter(function (x) { return x.status === 'open'; }).length, nLeg = S.actions.filter(function (x) { return !x.auditId; }).length;
+  var nLate = S.actions.filter(function (x) { return actionLate(x); }).length, nNoMail = S.actions.filter(function (x) { return x.status === 'open' && !isEmail(x.ownerEmail); }).length;
+  var sel = Object.keys(UI.sel).filter(function (k) { return UI.sel[k]; });
+  var h = pageHead('Plans d\'action', 'Actions issues des findings d\'audit et actions legacy', canEdit() ? '<button type="button" class="bp" data-act="ac-new">+ Nouvelle action</button>' : '');
+  h += '<div class="kpis">' + kpi(S.actions.length, 'Actions') + kpi(nOpen, 'Ouvertes', 'wip') + kpi(nLate, 'En retard', 'red') + kpi(S.actions.length - nOpen, 'Clôturées', 'done') +
+    kpi(nNoMail, 'Sans e-mail owner', 'todo', 'actions ouvertes') + '</div>';
+  h += '<div class="flt card"><label>Statut <select data-af="status">' + opts([{ v: 'open', l: 'Ouvertes' }, { v: 'late', l: 'En retard' }, { v: 'closed', l: 'Clôturées' }], f.status, 'Tous') + '</select></label>' +
+    '<label>Niveau <select data-af="level">' + opts(AF2.LEVELS.map(function (x) { return { v: x.k, l: x.l }; }), f.level, 'Tous') + '</select></label>' +
+    '<label>Origine <select data-af="source">' + opts([{ v: 'audit', l: 'Audits' }, { v: 'legacy', l: 'Legacy' }], f.source, 'Toutes') + '</select></label>' +
+    '<label>Audit <select data-af="audit">' + opts(S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return { v: a.id, l: a.title }; }), f.audit, 'Tous') + '</select></label>' +
+    '<label class="grow">Recherche <input data-af="q" value="' + esc(f.q) + '" placeholder="Action, owner, e-mail…"></label></div>';
+  if (canEdit()) h += '<div class="selbar"><span class="sm"><b>' + sel.length + '</b> action(s) sélectionnée(s)</span>' +
+    '<button type="button" class="bs sm" data-act="sel-late">Sélectionner les actions en retard</button>' +
+    (sel.length ? '<button type="button" class="bs sm" data-act="sel-none">Désélectionner</button>' : '') + '<span class="grow"></span>' +
+    '<button type="button" class="bp"' + (sel.length ? '' : ' disabled') + ' data-act="rm-sel">✉ Relancer les owners</button></div>';
+  h += '<div class="card"><table class="tb"><thead><tr>' + (canEdit() ? '<th style="width:30px"></th>' : '') + '<th>Action</th><th>Audit / Finding</th><th>Niveau</th><th>Contrôles</th><th>Owner</th><th>Échéance</th><th>Statut</th><th></th></tr></thead><tbody>';
+  if (!list.length) h += '<tr><td colspan="9" class="empty">Aucune action pour ces filtres.</td></tr>';
   list.forEach(function (x) {
-    var a = auditById(x.auditId);
-    var cs = (x.controlIds || []).map(function (id) { var fc = findControl(id); return fc ? '<span class="code">' + esc(fc.control.code) + '</span>' : ''; }).filter(Boolean).join(' ');
-    h += '<tr><td><div class="tt">' + esc(x.title) + '</div>' + (x.comment ? '<div class="muted sm">' + esc(x.comment) + '</div>' : '') + '</td><td class="sm">' + (a ? esc(a.title) : '<span class="ty ty-legacy">Legacy</span>') + '</td><td>' + (cs || '<span class="muted">—</span>') + '</td><td class="sm">' + esc(x.owner) + '</td><td class="nowrap sm">' + esc(x.due) + '</td><td>' + bAct(x) + '</td>' +
-      '<td class="nowrap r">' + (canEdit() ? '<button type="button" class="bs sm" data-act="ac-toggle" data-id="' + x.id + '">' + (x.status === 'open' ? 'Clôturer' : 'Rouvrir') + '</button><button type="button" class="ic" title="Modifier" data-act="ac-edit" data-id="' + x.id + '">✎</button>' : '') + '</td></tr>';
+    var a = auditById(x.auditId), fd = a && x.findingId ? findFinding(a.id, x.findingId) : null;
+    var cs = actionControlIds(x).map(function (id) { var fc = findControl(id); return fc ? '<span class="code">' + esc(fc.control.code || '?') + '</span>' : ''; }).join('');
+    h += '<tr>' + (canEdit() ? '<td>' + (x.status === 'open' ? '<input type="checkbox" data-sel="' + x.id + '"' + (UI.sel[x.id] ? ' checked' : '') + ' aria-label="Sélectionner">' : '') + '</td>' : '') +
+      '<td><div class="tt">' + esc(x.title) + '</div>' + (x.comment ? '<div class="muted sm">' + esc(x.comment) + '</div>' : '') + '</td>' +
+      '<td class="sm">' + (a ? esc(a.title) + (fd ? '<div class="muted">' + esc(fd.code) + ' – ' + esc(fd.title) + '</div>' : '') : '<span class="ty ty-legacy">Legacy</span>') + '</td>' +
+      '<td>' + bLevel(actionLevel(x)) + '</td><td>' + (cs || '<span class="muted">—</span>') + '</td><td class="sm">' + ownerCell(x) + '</td><td class="nowrap sm">' + esc(x.due) + '</td><td>' + bAct(x) + '</td>' +
+      '<td class="nowrap r">' + (canEdit() ? (x.status === 'open' && isEmail(x.ownerEmail) ? '<button type="button" class="ic" title="Relancer l\'owner" data-act="rm-one" data-id="' + x.id + '">✉</button>' : '') +
+        '<button type="button" class="bs sm" data-act="ac-toggle" data-id="' + x.id + '">' + (x.status === 'open' ? 'Clôturer' : 'Rouvrir') + '</button><button type="button" class="ic" title="Modifier" data-act="ac-edit" data-id="' + x.id + '">✎</button>' : '') + '</td></tr>';
   });
   return h + '</tbody></table></div>';
 }
-function actionForm(x, presetAudit) {
+function knownEmails() {
+  var m = {};
+  S.actions.forEach(function (x) { if (isEmail(x.ownerEmail)) m[x.ownerEmail.toLowerCase()] = x.owner; });
+  S.users.forEach(function (u) { if (isEmail(u.email)) m[u.email] = u.name; });
+  return m;
+}
+function actionForm(x, presetAudit, presetFinding) {
   var isNew = !x;
-  x = x || { id: uid('ac'), title: '', owner: '', due: '', status: 'open', auditId: presetAudit || '', controlIds: [], comment: '', closedAt: '' };
+  x = x || { id: uid('ac'), title: '', owner: '', ownerEmail: '', due: '', status: 'open', auditId: presetAudit || '', findingId: presetFinding || '', level: '', controlIds: [], comment: '', closedAt: '', reminders: [] };
+  var isDate = !x.due || /^\d{4}-\d{2}-\d{2}$/.test(x.due), km = knownEmails();
   var body = '<form id="fm" class="fm"><label class="full">Action<textarea name="title" rows="2" required>' + esc(x.title) + '</textarea></label>' +
-    '<label>Owner<input name="owner" value="' + esc(x.owner) + '"></label><label>Échéance<input name="due" value="' + esc(x.due) + '" placeholder="2027-03-31 ou 2027-Q1"></label>' +
-    '<label>Audit<select name="auditId"><option value="">— Legacy (sans audit) —</option>' + S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return '<option value="' + a.id + '"' + (x.auditId === a.id ? ' selected' : '') + '>' + esc(a.title) + '</option>'; }).join('') + '</select></label>' +
-    '<label>Statut<select name="status"><option value="open"' + (x.status === 'open' ? ' selected' : '') + '>Ouverte</option><option value="closed"' + (x.status === 'closed' ? ' selected' : '') + '>Clôturée</option></select></label>' +
-    '<fieldset class="full"><legend>Contrôle(s) rattaché(s) — facultatif</legend><div class="chk" id="fm-ctrls"></div></fieldset>' +
+    '<label>Owner<input name="owner" value="' + esc(x.owner) + '" required></label>' +
+    '<label>E-mail de l\'owner<input name="ownerEmail" type="email" list="dl-mails" value="' + esc(x.ownerEmail) + '" placeholder="prenom.nom@74software.com"></label>' +
+    '<datalist id="dl-mails">' + Object.keys(km).map(function (e) { return '<option value="' + esc(e) + '">' + esc(km[e] || '') + '</option>'; }).join('') + '</datalist>' +
+    '<label>Échéance<input name="due" type="' + (isDate ? 'date' : 'text') + '" value="' + esc(x.due) + '" required></label>' +
+    '<label>Statut<select name="status">' + opts([{ v: 'open', l: 'Ouverte' }, { v: 'closed', l: 'Clôturée' }], x.status) + '</select></label>' +
+    '<label id="fm-cdate">Date de clôture<input name="closedAt" type="date" value="' + esc(x.closedAt) + '"></label>' +
+    '<label>Audit<select name="auditId">' + opts(S.plan.filter(function (a) { return a.type !== 'Other'; }).map(function (a) { return { v: a.id, l: a.title }; }), x.auditId, '— Legacy (sans audit) —') + '</select></label>' +
+    '<label class="full" id="fm-find">Finding<select name="findingId"></select></label>' +
+    '<label id="fm-lvl">Niveau<select name="level">' + opts(AF2.LEVELS.map(function (l) { return { v: l.k, l: l.l }; }), x.level, '—') + '</select></label>' +
+    '<fieldset class="full" id="fm-cbox"><legend>Contrôle(s) rattaché(s) — facultatif</legend><div class="chk chk-dom" id="fm-ctrls"></div></fieldset>' +
     '<label class="full">Commentaire<textarea name="comment" rows="2">' + esc(x.comment) + '</textarea></label></form>';
   modal(isNew ? 'Nouvelle action' : 'Modifier l\'action', body, async function () {
     var f = $('fm'); if (!f.reportValidity()) return false;
     var fd = new FormData(f);
-    var wasOpen = x.status === 'open';
-    x.title = fd.get('title').trim(); x.owner = fd.get('owner').trim(); x.due = fd.get('due').trim();
-    x.auditId = fd.get('auditId'); x.status = fd.get('status'); x.controlIds = fd.getAll('ctrl'); x.comment = fd.get('comment').trim();
-    if (wasOpen && x.status === 'closed') x.closedAt = today();
-    if (x.status === 'open') x.closedAt = '';
+    x.title = fd.get('title').trim(); x.owner = fd.get('owner').trim(); x.ownerEmail = fd.get('ownerEmail').trim().toLowerCase(); x.due = fd.get('due').trim();
+    x.auditId = fd.get('auditId'); x.findingId = x.auditId ? (fd.get('findingId') || '') : ''; x.status = fd.get('status');
+    x.level = x.auditId ? '' : fd.get('level');
+    x.controlIds = x.auditId ? [] : fd.getAll('ctrl'); x.comment = fd.get('comment').trim();
+    if (x.auditId && !x.findingId) { toast('Rattachez l\'action à un finding'); return false; }
+    x.closedAt = x.status === 'closed' ? (fd.get('closedAt') || today()) : '';
     await Store.save('actions', x); toast('Action enregistrée'); render();
   }, isNew ? null : async function () {
     if (!confirm('Supprimer cette action ?')) return false;
     await Store.remove('actions', x.id); toast('Action supprimée'); render();
   });
+  var fm = $('fm');
+  fm.ownerEmail.addEventListener('change', function () { if (!fm.owner.value && km[fm.ownerEmail.value.toLowerCase()]) fm.owner.value = km[fm.ownerEmail.value.toLowerCase()]; });
+  var syncStatus = function () { $('fm-cdate').style.display = fm.status.value === 'closed' ? '' : 'none'; if (fm.status.value === 'closed' && !fm.closedAt.value) fm.closedAt.value = today(); };
+  fm.status.addEventListener('change', syncStatus); syncStatus();
   var fill = function () {
-    var aid = $('fm').auditId.value;
-    var src = aid ? Store.getAudit(aid).controls.map(function (c) { return { audit: auditById(aid), control: c }; }) : allControls();
-    $('fm-ctrls').innerHTML = src.length ? src.map(function (r) {
-      return '<label><input type="checkbox" name="ctrl" value="' + r.control.id + '"' + (x.controlIds.indexOf(r.control.id) >= 0 ? ' checked' : '') + '><span><b>' + esc(r.control.code) + '</b> ' + esc(r.control.desc) + (aid ? '' : ' <span class="muted sm">(' + esc(r.audit.title) + ')</span>') + '</span></label>';
-    }).join('') : '<span class="muted">Aucun contrôle disponible.</span>';
+    var aid = fm.auditId.value;
+    $('fm-find').style.display = aid ? '' : 'none';
+    $('fm-cbox').style.display = aid ? 'none' : '';
+    $('fm-lvl').style.display = aid ? 'none' : '';
+    if (aid) {
+      var d = Store.getAudit(aid);
+      fm.findingId.innerHTML = d.findings.length ? opts(d.findings.map(function (f) { return { v: f.id, l: f.code + ' – ' + f.title + ' (' + levelLabel(f.level) + ')' }; }), x.findingId, '— Choisir un finding —')
+        : '<option value="">Aucun finding sur cet audit (à créer à l\'étape Rapport)</option>';
+    } else {
+      var all = allControls();
+      $('fm-ctrls').innerHTML = all.length ? all.map(function (r) {
+        return '<label><input type="checkbox" name="ctrl" value="' + r.control.id + '"' + (x.controlIds.indexOf(r.control.id) >= 0 ? ' checked' : '') + '><span><b>' + esc(r.control.code || '?') + '</b> ' + esc(r.control.desc) + ' <span class="muted sm">(' + esc(r.audit.title) + ')</span></span></label>';
+      }).join('') : '<span class="muted">Aucun contrôle disponible.</span>';
+    }
   };
-  $('fm').auditId.addEventListener('change', fill); fill();
+  fm.auditId.addEventListener('change', fill); fill();
 }
 
 // ═══════════════════════════════════════════════════════════════════
 //  5. RISK MATRIX
 // ═══════════════════════════════════════════════════════════════════
+function countStates(cs) { var n = { green: 0, orange: 0, red: 0, todo: 0 }; cs.forEach(function (x) { n[x.st.state]++; }); return n; }
+function ctrlDetailTable(cs) {
+  var h = '<table class="tb in"><thead><tr><th></th><th>Contrôle</th><th>Process / sous-process</th><th>Owner</th><th>Type · Fréq.</th><th>Audit</th><th>Mi</th><th>À date</th><th>Actions</th></tr></thead><tbody>';
+  cs.forEach(function (x) {
+    var c = x.control;
+    h += '<tr><td>' + dot(x.st.state) + '</td><td><span class="code">' + esc(c.code || '?') + '</span> ' + esc(c.desc) + (c.riskDesc ? '<div class="muted sm">Risque : ' + esc(c.riskDesc) + '</div>' : '') + '</td>' +
+      '<td class="sm">' + esc(procName(c.processId)) + (c.subProcess ? '<div class="muted">' + esc(c.subProcess) + '</div>' : '') + '</td><td class="sm">' + esc(c.owner) + '</td>' +
+      '<td class="sm">' + esc([c.ctype, c.freq].filter(Boolean).join(' · ') || '—') + '</td>' +
+      '<td class="nowrap sm"><button type="button" class="lnk" data-open="' + x.audit.id + '">' + esc(x.audit.title) + '</button></td>' +
+      '<td class="nowrap"><span class="cs cs-' + x.st.base + '">' + AF2.CSTATE[x.st.base] + '</span></td>' +
+      '<td class="nowrap"><span class="cs cs-' + x.st.state + '">' + stateLabel(x.st) + '</span></td>' +
+      '<td class="nowrap sm">' + (x.st.total ? (x.st.total - x.st.open) + '/' + x.st.total + ' clôturée(s)' : (x.st.noAction ? '<span class="warn">⚠ aucune</span>' : '—')) + '</td></tr>';
+  });
+  return h + '</tbody></table>';
+}
 function vMatrix() {
-  var risks = S.risks.slice().sort(function (a, b) { return (a.ref || 'zz').localeCompare(b.ref || 'zz') || a.title.localeCompare(b.title); });
-  var covered = 0, red = 0, green = 0, grey = 0;
+  var risks = sortedRisks(), covered = 0, tot = { green: 0, orange: 0, red: 0, todo: 0 };
   var rows = risks.map(function (r) {
-    var cs = controlsForRisk(r, UI.rm.latest);
-    if (cs.length) covered++;
-    cs.forEach(function (x) { if (x.st.state === 'red') red++; else if (x.st.state === 'green') green++; else grey++; });
+    var cs = controlsForRisk(r, UI.rm.latest); if (cs.length) covered++;
+    var n = countStates(cs); Object.keys(n).forEach(function (k) { tot[k] += n[k]; });
     return { r: r, cs: cs };
   });
-  var h = pageHead('Risk Matrix', 'Risques URD : du brut au net, justifié par les contrôles testés en audit de process',
+  var h = pageHead('Risk Matrix', 'Risques URD : du brut au net, justifié par les contrôles identifiés en audit de process',
     '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label><button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>');
-  h += '<div class="kpis">' + kpi(covered + '<em>/' + risks.length + '</em>', 'Risques couverts') + kpi(green, 'Contrôles maîtrisés', 'done') + kpi(red, 'Avec action ouverte', 'red') + kpi(grey, 'Non testés', 'todo') + '</div>';
-  h += '<div class="card"><div class="ch"><h2>Risques URD</h2><div class="legend">' + dot('green') + ' Maîtrisé ' + dot('red') + ' Action ouverte ' + dot('grey') + ' Non testé <span>⚠ Échec sans action</span></div></div>';
-  h += '<table class="tb rm"><thead><tr><th style="width:5%">Réf.</th><th>Risque URD</th><th style="width:12%">Brut</th><th style="width:4%"></th><th style="width:32%">Contrôles clés</th><th style="width:8%" class="r">Actions</th><th style="width:4%"></th><th style="width:12%">Net (URD)</th></tr></thead><tbody>';
-  if (!rows.length) h += '<tr><td colspan="8" class="empty">Aucun risque. Saisissez les 14 risques dans Environnement de risque.</td></tr>';
+  h += '<div class="kpis">' + kpi(covered + '<em>/' + risks.length + '</em>', 'Risques couverts') + kpi(tot.green, 'En place / Remédiés', 'done') + kpi(tot.orange, 'À renforcer', 'orange') + kpi(tot.red, 'À mettre en place', 'red') + kpi(tot.todo, 'À tester', 'todo') + '</div>';
+  h += '<div class="card"><div class="ch"><h2>Risques URD</h2>' + legend() + '</div>';
+  h += '<table class="tb rm"><thead><tr><th style="width:5%">Réf.</th><th>Risque URD</th><th style="width:11%">Brut</th><th style="width:28%">Contrôles clés (à date)</th><th style="width:15%">Maîtrise Mi → à date</th><th style="width:7%" class="r">Actions ouvertes</th><th style="width:11%">Net (URD)</th></tr></thead><tbody>';
+  if (!rows.length) h += '<tr><td colspan="7" class="empty">Aucun risque. Saisissez les risques dans Environnement de risque.</td></tr>';
   rows.forEach(function (row) {
-    var r = row.r, cs = row.cs, open = UI.rm.open[r.id];
-    var nOpen = cs.reduce(function (s, x) { return s + x.st.open; }, 0);
-    var chips = cs.length ? cs.map(function (x) {
-      return '<span class="chip chip-' + x.st.state + '" title="' + esc(x.control.desc + ' — ' + x.audit.title) + '">' + esc(x.control.code) + (x.st.failNoAction ? ' ⚠' : '') + '</span>';
-    }).join('') : '<span class="nc">Non couvert par l\'audit</span>';
-    h += '<tr class="clk' + (open ? ' opened' : '') + '" data-rmtoggle="' + r.id + '"><td><span class="ref">' + esc(r.ref || '—') + '</span></td><td><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) + (r.processIds.length ? ' · ' + r.processIds.map(procName).map(esc).join(', ') : '') + '</div></td>' +
-      '<td>' + bRisk(r.gross) + '</td><td class="arr">→</td><td><div class="chips">' + chips + '</div></td><td class="r">' + (nOpen ? '<span class="cnt-red">' + nOpen + '</span>' : '<span class="muted">0</span>') + '</td><td class="arr">→</td><td>' + bRisk(r.net) + '</td></tr>';
-    if (open) {
-      h += '<tr class="det"><td></td><td colspan="7">' + (r.comment ? '<p class="just"><b>Justification brut → net :</b> ' + esc(r.comment) + '</p>' : '');
-      if (cs.length) {
-        h += '<table class="tb in"><thead><tr><th></th><th>Contrôle</th><th>Owner</th><th>Audit</th><th>Tests</th><th>Actions</th></tr></thead><tbody>';
-        cs.forEach(function (x) {
-          var t = x.control.tests, p = t.filter(function (k) { return k.result === 'Pass'; }).length, fl = t.filter(function (k) { return k.result === 'Fail'; }).length;
-          h += '<tr><td>' + dot(x.st.state) + '</td><td><span class="code">' + esc(x.control.code) + '</span> ' + esc(x.control.desc) + '</td><td class="sm">' + esc(x.control.owner) + '</td><td class="nowrap"><button type="button" class="lnk" data-open="' + x.audit.id + '">' + esc(x.audit.title) + '</button></td>' +
-            '<td class="nowrap sm">' + p + ' Pass · ' + fl + ' Fail</td><td class="nowrap sm">' + x.st.open + ' ouverte(s) / ' + x.st.total + (x.st.failNoAction ? ' <span class="warn">⚠ sans action</span>' : '') + '</td></tr>';
-        });
-        h += '</tbody></table>';
-      } else h += '<p class="muted sm">Aucun audit de process rattaché. À considérer pour le plan d\'audit.</p>';
-      h += '</td></tr>';
-    }
+    var r = row.r, cs = row.cs, open = UI.rm.open[r.id], nOpen = cs.reduce(function (s, x) { return s + x.st.open; }, 0);
+    var mi = { green: 0, orange: 0, red: 0 }, mf = { green: 0, orange: 0, red: 0 };
+    cs.forEach(function (x) { if (x.st.base !== 'todo') { mi[x.st.base]++; mf[x.st.state]++; } });
+    mi.total = mi.green + mi.orange + mi.red; mf.total = mf.green + mf.orange + mf.red;
+    h += '<tr class="clk' + (open ? ' opened' : '') + '" data-rmtoggle="' + r.id + '"><td><span class="ref">' + esc(r.ref || '—') + '</span></td><td><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) + '</div></td>' +
+      '<td>' + bRisk(r.gross) + '</td><td><div class="chips">' + (cs.length ? cs.map(chip).join('') : '<span class="nc">Non couvert par l\'audit</span>') + '</div></td>' +
+      '<td>' + (mi.total ? '<div class="mimf">' + miniBar(mi) + miniBar(mf) + '</div>' : '') + '</td>' +
+      '<td class="r">' + (nOpen ? '<span class="cnt-red">' + nOpen + '</span>' : '<span class="muted">0</span>') + '</td><td>' + bRisk(r.net) + '</td></tr>';
+    if (open) h += '<tr class="det"><td></td><td colspan="6">' + (r.comment ? '<p class="just"><b>Justification brut → net :</b> ' + esc(r.comment) + '</p>' : '') +
+      (cs.length ? ctrlDetailTable(cs) : '<p class="muted sm">Aucun contrôle identifié en audit de process. À considérer pour le plan d\'audit.</p>') + '</td></tr>';
   });
   return h + '</tbody></table></div>';
 }
 function exportMatrix() {
   if (typeof XLSX === 'undefined') { toast('Bibliothèque Excel non chargée'); return; }
-  var rows = [['Réf.', 'Risque URD', 'Owner', 'Brut P', 'Brut I', 'Brut score', 'Contrôle', 'Description', 'Owner contrôle', 'Audit', 'Année', 'Tests Pass', 'Tests Fail', 'Actions ouvertes', 'Actions total', 'Statut contrôle', 'Net P', 'Net I', 'Net score', 'Justification']];
-  var lab = { red: 'Action ouverte', green: 'Maîtrisé', grey: 'Non testé' };
+  var rows = [['Réf.', 'Risque URD', 'Owner risque', 'Brut P', 'Brut I', 'Brut score', 'Process', 'Sous-processus', 'Risk description', 'Contrôle #', 'Description', 'Existant', 'Owner contrôle', 'Type', 'Fréquence', 'Audit', 'Année', 'Tests Pass', 'Tests Fail', 'Maîtrise initiale (Mi)', 'Maîtrise à date', 'Actions clôturées', 'Actions total', 'Net P', 'Net I', 'Net score', 'Justification']];
   S.risks.forEach(function (r) {
     var base = [r.ref, r.title, r.owner, r.gross.p || '', r.gross.i || '', riskScore(r.gross) || ''];
     var net = [r.net.p || '', r.net.i || '', riskScore(r.net) || '', r.comment || ''];
     var cs = controlsForRisk(r, UI.rm.latest);
-    if (!cs.length) rows.push(base.concat(['Non couvert par l\'audit', '', '', '', '', '', '', '', '', '']).concat(net));
+    if (!cs.length) rows.push(base.concat(['', '', '', 'Non couvert par l\'audit', '', '', '', '', '', '', '', '', '', '', '', '', '']).concat(net));
     cs.forEach(function (x) {
-      var t = x.control.tests;
-      rows.push(base.concat([x.control.code, x.control.desc, x.control.owner, x.audit.title, x.audit.year,
-        t.filter(function (k) { return k.result === 'Pass'; }).length, t.filter(function (k) { return k.result === 'Fail'; }).length,
-        x.st.open, x.st.total, lab[x.st.state] + (x.st.failNoAction ? ' (échec sans action)' : '')]).concat(net));
+      var c = x.control, t = x.st.tests;
+      rows.push(base.concat([procName(c.processId), c.subProcess, c.riskDesc, c.code, c.desc, c.existing ? 'Oui' : 'Non', c.owner, c.ctype, c.freq, x.audit.title, x.audit.year,
+        t.filter(function (k) { return k.result === 'Pass'; }).length, t.filter(function (k) { return k.result === 'Fail'; }).length, AF2.CSTATE[x.st.base], stateLabel(x.st), x.st.total - x.st.open, x.st.total]).concat(net));
     });
   });
   var ws = XLSX.utils.aoa_to_sheet(rows), wb = XLSX.utils.book_new();
-  ws['!cols'] = rows[0].map(function (h, i) { return { wch: [1, 7, 19].indexOf(i) >= 0 ? 45 : 14 }; });
+  ws['!cols'] = rows[0].map(function (h, i) { return { wch: [1, 8, 10, 26].indexOf(i) >= 0 ? 42 : 14 }; });
   XLSX.utils.book_append_sheet(wb, ws, 'Risk Matrix');
   XLSX.writeFile(wb, 'Risk_Matrix_' + today() + '.xlsx');
 }
@@ -426,28 +630,49 @@ function exportMatrix() {
 // ═══════════════════════════════════════════════════════════════════
 //  6. ENVIRONNEMENT DE RISQUE
 // ═══════════════════════════════════════════════════════════════════
+function ctrlLines(cs, showRisk) {
+  if (!cs.length) return '<div class="cl-none">Aucun contrôle identifié en audit de process</div>';
+  return '<div class="cl">' + cs.map(function (x) {
+    var c = x.control, r = showRisk ? riskById(c.riskId) : null;
+    return '<div class="cl-r">' + dot(x.st.state) + '<span class="code">' + esc(c.code || '?') + '</span><span class="cl-d">' + esc(c.desc) + '</span>' +
+      '<span class="cl-m">' + (showRisk ? (r ? bRiskRef(r) : '') : esc(procName(c.processId))) + '</span><span class="cl-m">' + esc(x.audit.title) + '</span>' +
+      '<span class="cs cs-' + x.st.state + '">' + stateLabel(x.st) + '</span>' + (x.st.open ? '<span class="cnt-red" title="Actions ouvertes">' + x.st.open + '</span>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+function stateCounts(n) { return ['green', 'orange', 'red', 'todo'].map(function (k) { return n[k] ? '<span class="cs cs-' + k + '" title="' + AF2.CSTATE[k] + '">' + n[k] + '</span>' : ''; }).join(''); }
 function vRisks() {
-  var h = pageHead('Environnement de risque', 'Risques URD (brut et net saisis manuellement) et process rattachés', canEdit() ? '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>' : '');
-  h += '<div class="card"><div class="ch"><h2>Risques URD</h2><span class="muted sm">' + S.risks.length + ' risque(s)</span></div><table class="tb"><thead><tr><th style="width:6%">Réf.</th><th>Risque</th><th>Owner</th><th>Brut</th><th>Net</th><th>Process rattachés</th><th></th></tr></thead><tbody>';
-  if (!S.risks.length) h += '<tr><td colspan="7" class="empty">Aucun risque.</td></tr>';
-  S.risks.slice().sort(function (a, b) { return (a.ref || 'zz').localeCompare(b.ref || 'zz'); }).forEach(function (r) {
-    h += '<tr><td><span class="ref">' + esc(r.ref || '—') + '</span></td><td><div class="tt">' + esc(r.title) + '</div>' + (r.description ? '<div class="muted sm">' + esc(r.description) + '</div>' : '') + '</td><td class="sm">' + esc(r.owner) + '</td><td>' + bRisk(r.gross) + '</td><td>' + bRisk(r.net) + '</td>' +
-      '<td class="sm">' + (r.processIds.length ? r.processIds.map(procName).map(esc).join(', ') : '<span class="nc">Aucun</span>') + '</td><td class="r">' + (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="risk-edit" data-id="' + r.id + '">✎</button>' : '') + '</td></tr>';
-  });
-  h += '</tbody></table></div>';
-
-  h += '<div class="card"><div class="ch"><h2>Process</h2>' + (canEdit() ? '<button type="button" class="bs sm" data-act="proc-new">+ Process</button>' : '') + '</div><table class="tb"><thead><tr><th>Domaine</th><th>Process</th><th>Risques URD</th><th>Audits</th><th></th></tr></thead><tbody>';
-  S.processes.filter(function (p) { return !p.archived; }).sort(function (a, b) { return (a.domain + a.name).localeCompare(b.domain + b.name); }).forEach(function (p) {
-    var rs = S.risks.filter(function (r) { return r.processIds.indexOf(p.id) >= 0; }).map(function (r) { return r.ref || r.title; });
-    var au = S.plan.filter(function (a) { return a.type === 'Process' && a.processIds.indexOf(p.id) >= 0; }).map(function (a) { return a.year; });
-    h += '<tr><td class="muted sm">' + esc(p.domain) + '</td><td class="tt">' + esc(p.name) + '</td><td class="sm">' + (rs.length ? rs.map(function (x) { return '<span class="ref">' + esc(x) + '</span>'; }).join(' ') : '<span class="muted">—</span>') + '</td><td class="sm">' + (au.length ? au.sort().join(', ') : '<span class="nc">Jamais audité</span>') + '</td>' +
-      '<td class="r">' + (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="proc-edit" data-id="' + p.id + '">✎</button>' : '') + '</td></tr>';
-  });
-  return h + '</tbody></table></div>';
+  var tabs = '<div class="tabs"><button type="button" class="tab' + (UI.rtab === 'risks' ? ' sel' : '') + '" data-rtab="risks">Risques URD <span>' + S.risks.length + '</span></button>' +
+    '<button type="button" class="tab' + (UI.rtab === 'process' ? ' sel' : '') + '" data-rtab="process">Process <span>' + activeProcs().length + '</span></button></div>';
+  var right = canEdit() ? (UI.rtab === 'risks' ? '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>' : '<button type="button" class="bp" data-act="proc-new">+ Nouveau process</button>') : '';
+  var h = pageHead('Environnement de risque', 'Contrôles identifiés en audit de process et leur maîtrise à date', right) + tabs;
+  h += '<div class="card"><div class="ch"><h2>' + (UI.rtab === 'risks' ? 'Risques URD' : 'Audit Universe') + '</h2>' + legend() + '</div>';
+  if (UI.rtab === 'risks') {
+    if (!S.risks.length) h += '<p class="empty">Aucun risque.</p>';
+    sortedRisks().forEach(function (r) {
+      var cs = controlsForRisk(r, false);
+      h += '<div class="ent"><div class="ent-h"><span class="ref">' + esc(r.ref || '—') + '</span><div class="ent-t"><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) +
+        (r.processIds.length ? ' · ' + r.processIds.map(procName).map(esc).join(', ') : '') + '</div></div>' +
+        '<div class="ent-k"><span class="muted sm">Brut</span>' + bRisk(r.gross) + '<span class="muted sm">Net</span>' + bRisk(r.net) + '</div>' +
+        '<div class="ent-n">' + stateCounts(countStates(cs)) + '</div>' +
+        (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="risk-edit" data-id="' + r.id + '">✎</button>' : '') + '</div>' + ctrlLines(cs, false) + '</div>';
+    });
+  } else {
+    procsByDomain(activeProcs()).forEach(function (g) {
+      h += '<div class="dom-h">' + esc(g.domain) + '</div>';
+      g.procs.forEach(function (p) {
+        var cs = controlsForProcess(p, false);
+        var rs = S.risks.filter(function (r) { return r.processIds.indexOf(p.id) >= 0; });
+        var au = S.plan.filter(function (a) { return a.type === 'Process' && a.processIds.indexOf(p.id) >= 0; }).map(function (a) { return periodOf(a); });
+        h += '<div class="ent"><div class="ent-h"><div class="ent-t"><div class="tt">' + esc(p.name) + '</div><div class="muted sm">' + (au.length ? 'Audité : ' + esc(au.join(', ')) : '<span class="nc">Jamais audité</span>') + '</div></div>' +
+          '<div class="ent-k">' + (rs.length ? rs.map(bRiskRef).join('') : '<span class="muted sm">Aucun risque URD</span>') + '</div>' +
+          '<div class="ent-n">' + stateCounts(countStates(cs)) + '</div>' +
+          (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="proc-edit" data-id="' + p.id + '">✎</button>' : '') + '</div>' + (cs.length ? ctrlLines(cs, true) : '') + '</div>';
+      });
+    });
+  }
+  return h + '</div>';
 }
-function pi(name, val, arr) {
-  return '<select name="' + name + '"><option value="0">—</option>' + arr.map(function (l, i) { return '<option value="' + (i + 1) + '"' + (val === i + 1 ? ' selected' : '') + '>' + (i + 1) + ' – ' + l + '</option>'; }).join('') + '</select>';
-}
+function pi(name, val, arr) { return '<select name="' + name + '"><option value="0">—</option>' + arr.map(function (l, i) { return '<option value="' + (i + 1) + '"' + (val === i + 1 ? ' selected' : '') + '>' + (i + 1) + ' – ' + l + '</option>'; }).join('') + '</select>'; }
 function riskForm(r) {
   var isNew = !r;
   r = r || { id: uid('rk'), ref: '', title: '', description: '', owner: '', gross: { p: 0, i: 0 }, net: { p: 0, i: 0 }, processIds: [], comment: '' };
@@ -456,14 +681,14 @@ function riskForm(r) {
     '<fieldset><legend>Risque brut</legend><label>Probabilité' + pi('gp', r.gross.p, AF2.PROB) + '</label><label>Impact' + pi('gi', r.gross.i, AF2.IMPACT) + '</label></fieldset>' +
     '<fieldset><legend>Risque net (URD)</legend><label>Probabilité' + pi('np', r.net.p, AF2.PROB) + '</label><label>Impact' + pi('ni', r.net.i, AF2.IMPACT) + '</label></fieldset>' +
     '<label class="full">Justification brut → net<textarea name="comment" rows="2" placeholder="Principaux éléments de maîtrise retenus">' + esc(r.comment) + '</textarea></label>' +
-    '<fieldset class="full"><legend>Process rattachés</legend><div class="chk">' + S.processes.filter(function (p) { return !p.archived; }).map(function (p) {
-      return '<label><input type="checkbox" name="proc" value="' + p.id + '"' + (r.processIds.indexOf(p.id) >= 0 ? ' checked' : '') + '>' + esc(p.name) + '</label>'; }).join('') + '</div></fieldset></form>';
+    '<fieldset class="full"><legend>Process rattachés (en attendant le mapping risques URD / domaines)</legend><div class="chk chk-dom">' + procsByDomain(activeProcs()).map(function (g) {
+      return '<div class="dgp"><div class="dgt">' + esc(g.domain) + '</div>' + g.procs.map(function (p) { return '<label><input type="checkbox" name="proc" value="' + p.id + '"' + (r.processIds.indexOf(p.id) >= 0 ? ' checked' : '') + '>' + esc(p.name) + '</label>'; }).join('') + '</div>';
+    }).join('') + '</div></fieldset></form>';
   modal(isNew ? 'Nouveau risque' : 'Modifier le risque', body, async function () {
     var f = $('fm'); if (!f.reportValidity()) return false;
     var fd = new FormData(f);
     r.ref = fd.get('ref').trim(); r.owner = fd.get('owner').trim(); r.title = fd.get('title').trim(); r.description = fd.get('description').trim(); r.comment = fd.get('comment').trim();
-    r.gross = { p: +fd.get('gp'), i: +fd.get('gi') }; r.net = { p: +fd.get('np'), i: +fd.get('ni') };
-    r.processIds = fd.getAll('proc');
+    r.gross = { p: +fd.get('gp'), i: +fd.get('gi') }; r.net = { p: +fd.get('np'), i: +fd.get('ni') }; r.processIds = fd.getAll('proc');
     await Store.save('risks', r); toast('Risque enregistré'); render();
   }, isNew ? null : async function () {
     if (!confirm('Supprimer le risque « ' + r.title + ' » ?')) return false;
@@ -473,9 +698,10 @@ function riskForm(r) {
 function procForm(p) {
   var isNew = !p;
   p = p || { id: uid('p'), domain: '', name: '', archived: false };
-  modal(isNew ? 'Nouveau process' : 'Modifier le process', '<form id="fm" class="fm"><label>Domaine<input name="domain" value="' + esc(p.domain) + '"></label><label>Process<input name="pname" value="' + esc(p.name) + '" required></label></form>', async function () {
+  var doms = DOMAIN_ORDER.slice(); S.processes.forEach(function (x) { if (x.domain && doms.indexOf(x.domain) < 0) doms.push(x.domain); });
+  modal(isNew ? 'Nouveau process' : 'Modifier le process', '<form id="fm" class="fm"><label>Domaine<select name="domain">' + opts(doms, p.domain) + '</select></label><label>Process<input name="pname" value="' + esc(p.name) + '" required></label></form>', async function () {
     var f = $('fm'); if (!f.reportValidity()) return false;
-    p.domain = f.domain.value.trim(); p.name = f.pname.value.trim();
+    p.domain = f.domain.value; p.name = f.pname.value.trim();
     await Store.save('processes', p); render();
   }, isNew ? null : async function () {
     if (!confirm('Archiver ce process ?')) return false;
@@ -484,25 +710,29 @@ function procForm(p) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-//  7. PARAMÈTRES — reprise V1
+//  7. PARAMÈTRES
 // ═══════════════════════════════════════════════════════════════════
 function vSettings() {
   var h = pageHead('Paramètres', 'Mode : ' + (S.mode === 'sp' ? 'SharePoint (listes AF2_*)' : 'démonstration (données locales au navigateur)'));
+  var missing = PROCESS_REFERENTIAL.filter(function (r) { return !S.processes.some(function (p) { return slug(p.name) === slug(r[1]); }); }).length;
+  h += '<div class="card"><div class="ch"><h2>Référentiel des process</h2><span class="muted sm">' + PROCESS_REFERENTIAL.length + ' process · ' + DOMAIN_ORDER.length + ' domaines</span></div>' +
+    '<p class="sm">' + (missing ? missing + ' process du référentiel absent(s) de l\'outil.' : 'Tous les process du référentiel sont présents.') + '</p>' +
+    (canEdit() && missing ? '<button type="button" class="bp" data-act="seed-proc">Charger le référentiel</button>' : '') + '</div>';
   h += '<div class="card"><div class="ch"><h2>Reprise des données V1</h2></div><p class="sm">Lit les listes de la V1 <b>sans les modifier</b> et alimente la V2. L\'opération peut être relancée : les éléments sont mis à jour, pas dupliqués.</p>';
   if (S.mode !== 'sp') h += '<p class="muted">Disponible uniquement en mode SharePoint.</p>';
   else if (!isAdmin()) h += '<p class="muted">Réservé aux administrateurs.</p>';
   else if (!UI.migPrep) h += '<button type="button" class="bp" data-act="mig-prep">1. Analyser la V1</button>';
   else {
-    var p = UI.migPrep, nc = 0, nd = 0;
-    Object.keys(p.auditData).forEach(function (k) { nc += p.auditData[k].controls.length; p.auditData[k].steps.forEach(function (s) { nd += s.docs.length; }); });
-    h += '<div class="kpis">' + kpi(p.processes.length, 'Process') + kpi(p.risks.length, 'Risques Groupe') + kpi(p.plan.length, 'Missions') + kpi(nc, 'Contrôles') + kpi(nd, 'Documents') +
+    var p = UI.migPrep, nc = 0, nt = 0, nf = 0, nd = 0;
+    Object.keys(p.auditData).forEach(function (k) { var d = p.auditData[k]; nc += d.controls.length; nt += d.tests.length; nf += d.findings.length; d.steps.forEach(function (s) { nd += s.docs.length; }); });
+    h += '<div class="kpis">' + kpi(p.processes.length, 'Process') + kpi(p.risks.length, 'Risques Groupe') + kpi(p.plan.length, 'Missions') + kpi(nc, 'Contrôles', '', nt + ' tests') + kpi(nf, 'Findings') + kpi(nd, 'Documents') +
       kpi(p.actions.length, 'Actions', '', p.actions.filter(function (a) { return !a.auditId; }).length + ' legacy') + '</div>' +
       p.warnings.map(function (w) { return '<div class="alert">' + esc(w) + '</div>'; }).join('') +
       '<div class="row"><button type="button" class="bp" data-act="mig-run">2. Importer dans la V2</button><button type="button" class="bs" data-act="mig-cancel">Annuler</button><span id="mig-prog" class="muted sm" aria-live="polite"></span></div>';
   }
   h += '</div>';
   h += '<div class="card"><div class="ch"><h2>Utilisateurs</h2><span class="muted sm">Gérés dans la liste SharePoint AF_Users</span></div><table class="tb"><tbody>' +
-    S.users.map(function (u) { return '<tr><td><span class="avs"><span class="av">' + esc(u.initials) + '</span></span></td><td class="tt">' + esc(u.name) + '</td><td class="sm muted">' + esc(u.email) + '</td><td><span class="ty ty-Other">' + esc(u.role) + '</span></td></tr>'; }).join('') + '</tbody></table></div>';
+    S.users.map(function (u) { return '<tr><td style="width:40px"><span class="avs"><span class="av">' + esc(u.initials) + '</span></span></td><td class="tt">' + esc(u.name) + '</td><td class="sm muted">' + esc(u.email) + '</td><td><span class="ty ty-Other">' + esc(u.role) + '</span></td></tr>'; }).join('') + '</tbody></table></div>';
   if (S.mode === 'demo') h += '<div class="card"><div class="ch"><h2>Démo</h2></div><button type="button" class="bs" data-act="demo-reset">Réinitialiser les données de démo</button></div>';
   return h;
 }
@@ -511,56 +741,89 @@ function vSettings() {
 //  MODALE
 // ═══════════════════════════════════════════════════════════════════
 function modal(title, body, onOk, onDel, delLabel) {
-  $('mtitle').textContent = title; $('mbody').innerHTML = body;
+  $('mtitle').textContent = title; $('mbody').innerHTML = body; $('mok').textContent = 'Enregistrer';
   var del = $('mdel'); del.style.display = onDel ? '' : 'none'; del.textContent = delLabel || 'Supprimer';
   $('modal').classList.add('open');
   var close = function () { $('modal').classList.remove('open'); };
   $('mok').onclick = function () { busy(async function () { if (await onOk() !== false) close(); }); };
   del.onclick = function () { busy(async function () { if (await onDel() !== false) close(); }); };
   $('mcancel').onclick = close; $('mx').onclick = close;
-  var first = $('mbody').querySelector('input,select,textarea'); if (first) first.focus();
+  var first = $('mbody').querySelector('input:not([type=checkbox]),select,textarea'); if (first) first.focus();
 }
 
 // ═══════════════════════════════════════════════════════════════════
 //  ÉVÉNEMENTS
 // ═══════════════════════════════════════════════════════════════════
 var _saveTimer = null;
-function saveAuditSoon() { clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { Store.saveAudit(UI.auditId); }, 700); }
-function countTests(d) { return d.controls.reduce(function (s, c) { return s + c.tests.length; }, 0); }
+function saveAuditSoon() { var id = UI.auditId; clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { Store.saveAudit(id); }, 700); }
 function firstOpenStep(id) { var d = Store.getAudit(id); var i = d.steps.findIndex(function (s) { return s.status !== 'done'; }); return i < 0 ? 5 : i; }
 
 document.addEventListener('click', function (e) {
-  var t = e.target.closest('[data-nav],[data-open],[data-step],[data-act],[data-result],[data-opinion],[data-rmtoggle],[data-stepstatus]');
+  var t = e.target.closest('[data-nav],[data-open],[data-step],[data-act],[data-result],[data-opinion],[data-rmtoggle],[data-stepstatus],[data-rtab],[data-rptab],[data-rplang]');
   if (!t || t.disabled) return;
   if (t.dataset.nav) return go(t.dataset.nav);
   if (t.dataset.open) { e.stopPropagation(); return go('audit', { auditId: t.dataset.open, step: firstOpenStep(t.dataset.open) }); }
   if (t.dataset.step !== undefined) { UI.step = +t.dataset.step; return render(); }
   if (t.dataset.rmtoggle) { UI.rm.open[t.dataset.rmtoggle] = !UI.rm.open[t.dataset.rmtoggle]; return render(); }
+  if (t.dataset.rtab) { UI.rtab = t.dataset.rtab; return render(); }
+  if (t.dataset.rptab) { rpInit().tab = t.dataset.rptab; return render(); }
+  if (t.dataset.rplang) { rpInit().lang = t.dataset.rplang; return render(); }
   var a = auditById(UI.auditId), d = UI.auditId ? Store.getAudit(UI.auditId) : null;
   if (t.dataset.stepstatus) {
     d.steps[UI.step].status = t.dataset.stepstatus;
-    render(); return busy(function () { return Store.saveAudit(a.id); });
+    var planChanged = false;
+    if (UI.step === 4) {
+      if (t.dataset.stepstatus === 'done' && !a.closedAt) { a.closedAt = today(); planChanged = true; }
+      if (t.dataset.stepstatus !== 'done' && a.closedAt) { a.closedAt = ''; planChanged = true; }
+    }
+    render(); return busy(async function () { await Store.saveAudit(a.id); if (planChanged) await Store.save('plan', a); });
   }
   if (t.dataset.result) {
-    var test = d.controls[+t.dataset.c].tests[+t.dataset.t];
+    var test = d.tests.find(function (x) { return x.id === t.dataset.id; });
     test.result = test.result === t.dataset.result ? '' : t.dataset.result;
     render(); return busy(function () { return Store.saveAudit(a.id); });
   }
-  if (t.dataset.opinion) {
-    a.opinion = a.opinion === t.dataset.opinion ? '' : t.dataset.opinion;
-    render(); return busy(function () { return Store.save('plan', a); });
-  }
+  if (t.dataset.opinion) { a.opinion = a.opinion === t.dataset.opinion ? '' : t.dataset.opinion; render(); return busy(function () { return Store.save('plan', a); }); }
   var act = t.dataset.act, id = t.dataset.id;
+  var openIds = function (list) { return list.filter(function (x) { return x.status === 'open'; }).map(function (x) { return x.id; }); };
   var H = {
     'plan-new': function () { planForm(); },
     'plan-edit': function () { planForm(clone(auditById(id))); },
-    'c-add': function () { d.controls.push({ id: uid('c'), code: 'C' + (d.controls.length + 1), desc: '', owner: '', tests: [{ id: uid('t'), code: 'T' + (countTests(d) + 1), desc: '', result: '' }] }); render(); saveAuditSoon(); },
-    'c-del': function () { var c = d.controls[+t.dataset.c]; if (!confirm('Supprimer le contrôle ' + c.code + ' et ses tests ?')) return; d.controls.splice(+t.dataset.c, 1); render(); saveAuditSoon(); },
-    't-add': function () { d.controls[+t.dataset.c].tests.push({ id: uid('t'), code: 'T' + (countTests(d) + 1), desc: '', result: '' }); render(); saveAuditSoon(); },
-    't-del': function () { d.controls[+t.dataset.c].tests.splice(+t.dataset.t, 1); render(); saveAuditSoon(); },
+    'c-add': function () {
+      var pid = t.dataset.p, n = d.controls.filter(function (c) { return c.processId === pid; }).length + 1;
+      var pre = (procName(pid).replace(/[^A-Za-z]/g, '').slice(0, 3) || 'CTL').toUpperCase();
+      d.controls.push(normControl({ processId: pid, code: pre + '-' + String(n).padStart(2, '0') })); render(); saveAuditSoon();
+    },
+    'c-del': function () {
+      var c = d.controls[+t.dataset.c];
+      if (!confirm('Supprimer le contrôle ' + (c.code || '') + ' ?\nIl sera retiré des tests et findings qui le couvrent.')) return;
+      d.controls.splice(+t.dataset.c, 1);
+      d.tests.forEach(function (x) { x.controlIds = x.controlIds.filter(function (k) { return k !== c.id; }); });
+      d.findings.forEach(function (x) { x.controlIds = x.controlIds.filter(function (k) { return k !== c.id; }); });
+      render(); saveAuditSoon();
+    },
+    't-new': function () { testForm(a, d); },
+    't-edit': function () { testForm(a, d, clone(d.tests.find(function (x) { return x.id === id; }))); },
+    't-del': function () { if (!confirm('Supprimer ce test ?')) return; d.tests = d.tests.filter(function (x) { return x.id !== id; }); render(); busy(function () { return Store.saveAudit(a.id); }); },
+    'f-new': function () { findingForm(a, d); },
+    'f-edit': function () { findingForm(a, d, clone(d.findings.find(function (x) { return x.id === id; }))); },
+    'f-from': function () {
+      var c = d.controls.find(function (x) { return x.id === t.dataset.c; });
+      findingForm(a, d, { id: uid('f'), code: 'F' + (d.findings.length + 1), title: c.existing ? 'Contrôle non effectif : ' + c.desc : 'Contrôle absent : ' + c.desc,
+        desc: '', type: c.existing ? 'operating' : 'design', level: 'medium', controlIds: [c.id] });
+    },
     'ac-new': function () { actionForm(null, t.dataset.audit); },
     'ac-edit': function () { actionForm(clone(S.actions.find(function (x) { return x.id === id; }))); },
-    'ac-toggle': function () { var x = clone(S.actions.find(function (k) { return k.id === id; })); x.status = x.status === 'open' ? 'closed' : 'open'; x.closedAt = x.status === 'closed' ? today() : ''; busy(async function () { await Store.save('actions', x); render(); }); },
+    'ac-toggle': function () { var x = clone(S.actions.find(function (k) { return k.id === id; })); x.status = x.status === 'open' ? 'closed' : 'open'; x.closedAt = x.status === 'closed' ? today() : ''; delete UI.sel[x.id]; busy(async function () { await Store.save('actions', x); render(); }); },
+    'sel-late': function () { S.actions.forEach(function (x) { if (actionLate(x)) UI.sel[x.id] = true; }); render(); },
+    'sel-none': function () { UI.sel = {}; render(); },
+    'rm-sel': function () { reminderModal(Object.keys(UI.sel).filter(function (k) { return UI.sel[k]; })); },
+    'rm-one': function () { reminderModal([id]); },
+    'rm-late': function () { reminderModal(S.actions.filter(function (x) { return actionLate(x); }).map(function (x) { return x.id; })); },
+    'rm-audit': function () { reminderModal(openIds(S.actions.filter(function (x) { return x.auditId === t.dataset.audit; }))); },
+    'rp-png': function () { svgToPng(t.dataset.id, t.dataset.name); },
+    'rp-adddate': function () { var r = rpInit(); r.dates.push(today()); render(); },
+    'rp-deldate': function () { var r = rpInit(); r.dates.splice(+t.dataset.i, 1); render(); },
     'doc-link': function () {
       var url = prompt('Lien SharePoint du document :'); if (!url) return;
       if (!/^https:\/\//i.test(url)) { toast('Le lien doit commencer par https://'); return; }
@@ -581,6 +844,8 @@ document.addEventListener('click', function (e) {
     'proc-new': function () { procForm(); },
     'proc-edit': function () { procForm(clone(S.processes.find(function (x) { return x.id === id; }))); },
     'rm-export': exportMatrix,
+    'xl-template': function () { xlTemplate(a, d); },
+    'seed-proc': function () { busy(async function () { var n = await Store.seedProcesses(); toast(n + ' process ajouté(s)'); render(); }); },
     'mig-prep': function () { busy(async function () { UI.migPrep = await Migration.prepare(); render(); }); },
     'mig-cancel': function () { UI.migPrep = null; render(); },
     'mig-run': function () {
@@ -591,44 +856,58 @@ document.addEventListener('click', function (e) {
       });
     },
     'logout': function () { try { sessionStorage.removeItem('af_user'); } catch (e) {} location.href = '/.auth/logout?post_logout_redirect_uri=/'; },
-    'demo-reset': function () { if (confirm('Réinitialiser ?')) { localStorage.removeItem('AF2_DEMO'); location.reload(); } }
+    'demo-reset': function () { if (confirm('Réinitialiser ?')) { localStorage.removeItem(Store.DEMO_KEY); location.reload(); } }
   };
   if (H[act]) H[act]();
 });
 
+function setCtrlField(t) {
+  var d = Store.getAudit(UI.auditId), c = d.controls[+t.dataset.c];
+  c[t.dataset.k] = t.dataset.k === 'existing' ? t.value === '1' : t.value;
+  saveAuditSoon();
+}
 document.addEventListener('input', function (e) {
   var t = e.target;
-  if (t.dataset.e) {
-    var d = Store.getAudit(UI.auditId), c = d.controls[+t.dataset.c];
-    var obj = t.dataset.e === 'c' ? c : c.tests[+t.dataset.t];
-    obj[t.dataset.k] = t.value; saveAuditSoon();
-  }
+  if (t.dataset.e === 'c' && t.tagName !== 'SELECT') setCtrlField(t);
   if (t.dataset.af === 'q') { UI.af.q = t.value; clearTimeout(UI._q); UI._q = setTimeout(function () { render(); var el = document.querySelector('[data-af="q"]'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300); }
 });
-
 document.addEventListener('change', function (e) {
   var t = e.target;
+  if (t.dataset.e === 'c' && t.tagName === 'SELECT') { setCtrlField(t); if (t.dataset.rr || t.dataset.k === 'riskId') render(); return; }
+  if (t.hasAttribute('data-addproc') && t.value) {
+    var d = Store.getAudit(UI.auditId), pid = t.value;
+    var pre = (procName(pid).replace(/[^A-Za-z]/g, '').slice(0, 3) || 'CTL').toUpperCase();
+    d.controls.push(normControl({ processId: pid, code: pre + '-01' })); render(); saveAuditSoon(); return;
+  }
+  if (t.dataset.sel) { UI.sel[t.dataset.sel] = t.checked; return render(); }
+  if (t.dataset.rpyear) {
+    var r = rpInit(), arr = t.dataset.rpyear === 'env' ? r.years : r.ayears;
+    var i = arr.indexOf(t.value); if (t.checked && i < 0) arr.push(t.value); if (!t.checked && i >= 0) arr.splice(i, 1);
+    return render();
+  }
+  if (t.dataset.rpck) { rpInit()[t.dataset.rpck] = t.checked; return render(); }
+  if (t.dataset.rpsel) { rpInit()[t.dataset.rpsel] = t.value; return render(); }
+  if (t.dataset.rpdate !== undefined) { if (t.value) { rpInit().dates[+t.dataset.rpdate] = t.value; rpInit().dates.sort(); } return render(); }
   if (t.dataset.f) { UI.f[t.dataset.f] = t.value; return render(); }
   if (t.dataset.af && t.dataset.af !== 'q') { UI.af[t.dataset.af] = t.value; return render(); }
   if (t.dataset.rm === 'latest') { UI.rm.latest = t.checked; return render(); }
+  if (t.hasAttribute('data-xlimport')) {
+    var xf = t.files[0], xa = auditById(UI.auditId); t.value = '';
+    if (xf) busy(function () { return xlImport(xa, Store.getAudit(xa.id), xf); });
+    return;
+  }
   if (t.hasAttribute('data-upload')) {
-    var files = Array.prototype.slice.call(t.files), a = auditById(UI.auditId), d = Store.getAudit(a.id), step = UI.step;
+    var files = Array.prototype.slice.call(t.files), a = auditById(UI.auditId), ad = Store.getAudit(a.id), step = UI.step;
     busy(async function () {
-      for (var i = 0; i < files.length; i++) d.steps[step].docs.push(await Store.uploadDoc(a, step, files[i]));
+      for (var k = 0; k < files.length; k++) ad.steps[step].docs.push(await Store.uploadDoc(a, step, files[k]));
       await Store.saveAudit(a.id); toast(files.length + ' document(s) ajouté(s)'); render();
     });
   }
 });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape') $('modal').classList.remove('open'); });
 
-// ═══════════════════════════════════════════════════════════════════
-//  DÉMARRAGE
-// ═══════════════════════════════════════════════════════════════════
 window.addEventListener('DOMContentLoaded', function () {
-  Store.init().then(function () {
-    $('loading').style.display = 'none'; $('app').style.display = '';
-    render();
-  }).catch(function (e) {
+  Store.init().then(function () { $('loading').style.display = 'none'; $('app').style.display = ''; render(); }).catch(function (e) {
     console.error(e);
     var msg = /^ACCESS_DENIED/.test(e.message) ? 'Accès non autorisé pour ' + esc(e.message.split(':')[1]) + '. Demandez à un administrateur de vous ajouter dans AF_Users.' : 'Connexion impossible : ' + esc(e.message);
     $('loading').innerHTML = '<p>' + msg + '</p><p><a href="?demo=1">Ouvrir en mode démo</a> · <a href="/.auth/logout?post_logout_redirect_uri=/">Se déconnecter</a></p>';

@@ -1,46 +1,51 @@
 // ═══════════════════════════════════════════════════════════════════
 //  AuditFlow V2 — Couche données
 //  - Mode SharePoint : réutilise graph.js (MSAL, listItems, spUpsert…)
-//    et crée automatiquement les listes AF2_* (la V1 n'est pas touchée)
-//  - Mode démo : si config.js absent ou URL ?demo=1 → localStorage
+//    listes AF2_* créées et complétées automatiquement (V1 jamais modifiée)
+//  - Mode démo : URL ?demo=1 → données locales au navigateur
 // ═══════════════════════════════════════════════════════════════════
 
-// ── Référentiels fixes ─────────────────────────────────────────────
 var AF2 = {
   STEPS: ['Kick Off', 'Interviews', 'Work Program', 'Tests', 'Rapport', "Plans d'action"],
-  STEP_STATUS: [
-    { k: 'todo', l: 'Non démarré' },
-    { k: 'wip',  l: 'En cours' },
-    { k: 'done', l: 'Fait' }
-  ],
+  STEP_STATUS: [{ k: 'todo', l: 'Non démarré' }, { k: 'wip', l: 'En cours' }, { k: 'done', l: 'Fait' }],
   OPINIONS: [
-    { k: 'unsatisfactory', l: 'Unsatisfactory',     c: 'op-uns' },
-    { k: 'major',          l: 'Major Improvements', c: 'op-maj' },
-    { k: 'some',           l: 'Some Improvements',  c: 'op-som' },
-    { k: 'effective',      l: 'Effective',          c: 'op-eff' }
+    { k: 'unsatisfactory', l: 'Unsatisfactory', c: 'op-uns' },
+    { k: 'major', l: 'Major Improvements', c: 'op-maj' },
+    { k: 'some', l: 'Some Improvements', c: 'op-som' },
+    { k: 'effective', l: 'Effective', c: 'op-eff' }
   ],
-  PROB:   ['Rare', 'Unlikely', 'Possible', 'Certain'],      // 1..4
-  IMPACT: ['Minor', 'Limited', 'Major', 'Severe'],          // 1..4
-  TYPES:  ['Process', 'BU', 'Other']
+  PROB: ['Rare', 'Unlikely', 'Possible', 'Certain'],
+  IMPACT: ['Minor', 'Limited', 'Major', 'Severe'],
+  TYPES: ['Process', 'BU', 'Other'],
+  PERIODS: ['Q1', 'Q2', 'Q3', 'Q4'],
+  CTYPES: ['IT', 'IT Dependent', 'Manual'],
+  FREQS: ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Semi-annual', 'Annual', 'Ad hoc'],
+  FTYPES: [{ k: 'design', l: 'Design' }, { k: 'operating', l: 'Operating effectiveness' }],
+  LEVELS: [{ k: 'high', l: 'High' }, { k: 'medium', l: 'Medium' }, { k: 'low', l: 'Low' }],
+  // Maîtrise d'un contrôle : 3 couleurs + « à tester » (non encore évalué)
+  CSTATE: { green: 'En place', orange: 'À renforcer', red: 'À mettre en place', todo: 'À tester' }
 };
 
-// ── État applicatif ────────────────────────────────────────────────
-var S = {
-  mode: 'sp',            // 'sp' | 'demo'
-  user: null,
-  users: [],
-  risks: [],
-  processes: [],
-  plan: [],
-  actions: [],
-  auditData: {}          // auditId -> {steps:[6], controls:[]}
-};
+// Référentiel Audit Universe (domaines / process)
+var PROCESS_REFERENTIAL = [
+  ['Governance', 'Acquisitions'], ['Governance', 'External Factors / Corporate Sustainability'], ['Governance', 'Compliance'],
+  ['Edition (Factory)', 'Products & Portfolio'], ['Edition (Factory)', 'Product Development'],
+  ['Deployment & Support', 'Product Deployment'], ['Deployment & Support', 'Product Quality and Support'],
+  ['Distribution', 'Marketing & Brand'], ['Distribution', 'Sales Enablement'], ['Distribution', 'Go-to-Market'],
+  ['Distribution', 'Sales & Services'], ['Distribution', 'Customer Experience'], ['Distribution', 'Subscription & Renewal'],
+  ['Support Functions', 'OTC'], ['Support Functions', 'Treasury & Tax'], ['Support Functions', 'Cybersecurity & Data Management'],
+  ['Support Functions', 'Systems & Applications'], ['Support Functions', 'Infrastructures'], ['Support Functions', 'Talent Management'],
+  ['Support Functions', 'Payroll & Benefits'], ['Support Functions', 'Budget/Forecast'], ['Support Functions', 'Accounting & Reporting'],
+  ['Support Functions', 'Purchasing & Third Party']
+];
+var DOMAIN_ORDER = ['Governance', 'Edition (Factory)', 'Deployment & Support', 'Distribution', 'Support Functions'];
+
+var S = { mode: 'sp', user: null, users: [], risks: [], processes: [], plan: [], actions: [], auditData: {} };
 
 // ── Utilitaires ────────────────────────────────────────────────────
 function esc(s) {
   if (s === null || s === undefined) return '';
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function uid(p) { return (p || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function jparse(s, fb) {
@@ -51,11 +56,34 @@ function jparse(s, fb) {
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function initials(n) { return (n || '?').split(/[\s.]+/).filter(Boolean).map(function (w) { return w[0]; }).join('').toUpperCase().slice(0, 2); }
 function today() { return new Date().toISOString().slice(0, 10); }
+function slug(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
+function isEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '').trim()); }
+function fmtDate(d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return d || ''; var p = d.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+// Échéance → date ISO de fin de période (accepte 2027-03-31, 2027-03, 2027-Q1, Q1 2027, 2027)
+function dueDate(due) {
+  var s = String(due || '').trim(), m;
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) return s;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})$/))) { var d = new Date(Date.UTC(+m[1], +m[2], 0)); return d.toISOString().slice(0, 10); }
+  if ((m = s.match(/^(\d{4})\s*-?\s*Q([1-4])$/i)) || (m = s.match(/^Q([1-4])\s*-?\s*(\d{4})$/i))) {
+    var y = m[1].length === 4 ? +m[1] : +m[2], q = m[1].length === 4 ? +m[2] : +m[1];
+    return new Date(Date.UTC(y, q * 3, 0)).toISOString().slice(0, 10);
+  }
+  if ((m = s.match(/^(\d{4})$/))) return m[1] + '-12-31';
+  return '';
+}
+function quarterEnd(y, q) { return new Date(Date.UTC(+y, +q * 3, 0)).toISOString().slice(0, 10); }
+function quarterOf(iso) { if (!iso) return ''; return 'Q' + (Math.floor((+iso.slice(5, 7) - 1) / 3) + 1) + ' ' + iso.slice(0, 4); }
+
 function emptyAuditData() {
   return {
     steps: AF2.STEPS.map(function () { return { status: 'todo', docs: [], review: { comment: '', by: '', date: '', validated: false } }; }),
-    controls: []
+    controls: [],   // {id, processId, subProcess, riskId, riskDesc, code, existing, desc, owner, ctype, freq}
+    tests: [],      // {id, code, desc, controlIds:[], result}
+    findings: []    // {id, code, title, desc, type, level, controlIds:[]}
   };
+}
+function normControl(c) {
+  return Object.assign({ id: uid('c'), processId: '', subProcess: '', riskId: '', riskDesc: '', code: '', existing: true, desc: '', owner: '', ctype: '', freq: '' }, c);
 }
 function normAuditData(d) {
   var e = emptyAuditData();
@@ -67,38 +95,47 @@ function normAuditData(d) {
     if (!d.steps[i].review) d.steps[i].review = e.steps[i].review;
   }
   if (!Array.isArray(d.controls)) d.controls = [];
-  d.controls.forEach(function (c) { if (!Array.isArray(c.tests)) c.tests = []; });
+  if (!Array.isArray(d.tests)) d.tests = [];
+  if (!Array.isArray(d.findings)) d.findings = [];
+  d.controls = d.controls.map(function (c) {
+    if (Array.isArray(c.tests)) {
+      c.tests.forEach(function (t) { d.tests.push({ id: t.id || uid('t'), code: t.code || '', desc: t.desc || '', controlIds: [c.id], result: t.result || '' }); });
+      delete c.tests;
+    }
+    return normControl(c);
+  });
+  d.tests.forEach(function (t) { if (!Array.isArray(t.controlIds)) t.controlIds = []; });
+  d.findings.forEach(function (f) {
+    if (!Array.isArray(f.controlIds)) f.controlIds = [];
+    if (!f.type) f.type = 'operating';
+    if (!f.level) f.level = 'medium';
+  });
   return d;
 }
 
 // ── Schémas SharePoint V2 ──────────────────────────────────────────
 var ML = { allowMultipleLines: true, textType: 'plain', linesForEditing: 6 };
 var AF2_SCHEMAS = {
-  AF2_Processes: [
-    { name: 'af_id', text: {} }, { name: 'domain', text: {} }, { name: 'proc_name', text: {} },
-    { name: 'archived', text: {} }
-  ],
+  AF2_Processes: [{ name: 'af_id', text: {} }, { name: 'domain', text: {} }, { name: 'proc_name', text: {} }, { name: 'archived', text: {} }],
   AF2_Risks: [
-    { name: 'af_id', text: {} }, { name: 'urd_ref', text: {} }, { name: 'risk_title', text: {} },
-    { name: 'description', text: ML }, { name: 'risk_owner', text: {} },
-    { name: 'gross_prob', number: {} }, { name: 'gross_impact', number: {} },
-    { name: 'net_prob', number: {} }, { name: 'net_impact', number: {} },
-    { name: 'process_ids_json', text: ML }, { name: 'comment', text: ML }
+    { name: 'af_id', text: {} }, { name: 'urd_ref', text: {} }, { name: 'risk_title', text: {} }, { name: 'description', text: ML },
+    { name: 'risk_owner', text: {} }, { name: 'gross_prob', number: {} }, { name: 'gross_impact', number: {} },
+    { name: 'net_prob', number: {} }, { name: 'net_impact', number: {} }, { name: 'process_ids_json', text: ML }, { name: 'comment', text: ML }
   ],
   AF2_AuditPlan: [
-    { name: 'af_id', text: {} }, { name: 'audit_type', text: {} }, { name: 'audit_title', text: {} },
-    { name: 'audit_year', number: {} }, { name: 'auditors_json', text: ML },
-    { name: 'process_ids_json', text: ML }, { name: 'bu', text: {} }, { name: 'category', text: {} },
-    { name: 'opinion', text: {} }, { name: 'manual_status', text: {} }, { name: 'v1_id', text: {} }
+    { name: 'af_id', text: {} }, { name: 'audit_type', text: {} }, { name: 'audit_title', text: {} }, { name: 'audit_year', number: {} },
+    { name: 'period', text: {} }, { name: 'auditors_json', text: ML }, { name: 'process_ids_json', text: ML }, { name: 'bu', text: {} },
+    { name: 'category', text: {} }, { name: 'opinion', text: {} }, { name: 'manual_status', text: {} }, { name: 'closed_at', text: {} }, { name: 'v1_id', text: {} }
   ],
   AF2_AuditData: [
-    { name: 'af_id', text: {} }, { name: 'steps_json', text: ML }, { name: 'controls_json', text: ML }
+    { name: 'af_id', text: {} }, { name: 'steps_json', text: ML }, { name: 'controls_json', text: ML },
+    { name: 'tests_json', text: ML }, { name: 'findings_json', text: ML }
   ],
   AF2_Actions: [
-    { name: 'af_id', text: {} }, { name: 'action_text', text: ML }, { name: 'owner', text: {} }, { name: 'due', text: {} },
-    { name: 'action_status', text: {} }, { name: 'audit_id', text: {} },
-    { name: 'control_ids_json', text: ML }, { name: 'comment', text: ML },
-    { name: 'closed_at', text: {} }, { name: 'v1_id', text: {} }
+    { name: 'af_id', text: {} }, { name: 'action_text', text: ML }, { name: 'owner', text: {} }, { name: 'owner_email', text: {} },
+    { name: 'due', text: {} }, { name: 'action_status', text: {} }, { name: 'audit_id', text: {} }, { name: 'finding_id', text: {} },
+    { name: 'level', text: {} }, { name: 'control_ids_json', text: ML }, { name: 'comment', text: ML }, { name: 'closed_at', text: {} },
+    { name: 'reminders_json', text: ML }, { name: 'v1_id', text: {} }
   ],
   AF2_Config: [{ name: 'af_id', text: {} }, { name: 'value_json', text: ML }]
 };
@@ -113,48 +150,62 @@ var MAP = {
   risks: {
     list: 'AF2_Risks',
     to: function (r) {
-      return { Title: t250(r.title), urd_ref: r.ref || '', risk_title: r.title, description: r.description || '',
-        risk_owner: r.owner || '', gross_prob: r.gross.p || null, gross_impact: r.gross.i || null,
-        net_prob: r.net.p || null, net_impact: r.net.i || null,
+      return { Title: t250(r.title), urd_ref: r.ref || '', risk_title: r.title, description: r.description || '', risk_owner: r.owner || '',
+        gross_prob: r.gross.p || null, gross_impact: r.gross.i || null, net_prob: r.net.p || null, net_impact: r.net.i || null,
         process_ids_json: JSON.stringify(r.processIds || []), comment: r.comment || '' };
     },
     from: function (f) {
-      return { id: f.af_id, ref: f.urd_ref || '', title: f.risk_title || f.Title || '', description: f.description || '',
-        owner: f.risk_owner || '', gross: { p: +f.gross_prob || 0, i: +f.gross_impact || 0 },
-        net: { p: +f.net_prob || 0, i: +f.net_impact || 0 },
+      return { id: f.af_id, ref: f.urd_ref || '', title: f.risk_title || f.Title || '', description: f.description || '', owner: f.risk_owner || '',
+        gross: { p: +f.gross_prob || 0, i: +f.gross_impact || 0 }, net: { p: +f.net_prob || 0, i: +f.net_impact || 0 },
         processIds: jparse(f.process_ids_json, []), comment: f.comment || '' };
     }
   },
   plan: {
     list: 'AF2_AuditPlan',
     to: function (a) {
-      return { Title: t250(a.title), audit_type: a.type, audit_title: a.title, audit_year: a.year,
-        auditors_json: JSON.stringify(a.auditors || []), process_ids_json: JSON.stringify(a.processIds || []),
-        bu: a.bu || '', category: a.category || '', opinion: a.opinion || '', manual_status: a.manualStatus || '',
-        v1_id: a.v1Id || '' };
+      return { Title: t250(a.title), audit_type: a.type, audit_title: a.title, audit_year: a.year, period: a.period || '',
+        auditors_json: JSON.stringify(a.auditors || []), process_ids_json: JSON.stringify(a.processIds || []), bu: a.bu || '',
+        category: a.category || '', opinion: a.opinion || '', manual_status: a.manualStatus || '', closed_at: a.closedAt || '', v1_id: a.v1Id || '' };
     },
     from: function (f) {
-      return { id: f.af_id, type: f.audit_type || 'Process', title: f.audit_title || f.Title || '',
-        year: +f.audit_year || new Date().getFullYear(), auditors: jparse(f.auditors_json, []),
-        processIds: jparse(f.process_ids_json, []), bu: f.bu || '', category: f.category || '',
-        opinion: f.opinion || '', manualStatus: f.manual_status || '', v1Id: f.v1_id || '' };
+      return { id: f.af_id, type: f.audit_type || 'Process', title: f.audit_title || f.Title || '', year: +f.audit_year || new Date().getFullYear(),
+        period: f.period || '', auditors: jparse(f.auditors_json, []), processIds: jparse(f.process_ids_json, []), bu: f.bu || '',
+        category: f.category || '', opinion: f.opinion || '', manualStatus: f.manual_status || '', closedAt: f.closed_at || '', v1Id: f.v1_id || '' };
     }
   },
   actions: {
     list: 'AF2_Actions',
     to: function (a) {
-      return { Title: t250(a.title), action_text: a.title || '', owner: a.owner || '', due: a.due || '', action_status: a.status || 'open',
-        audit_id: a.auditId || '', control_ids_json: JSON.stringify(a.controlIds || []),
-        comment: a.comment || '', closed_at: a.closedAt || '', v1_id: a.v1Id || '' };
+      return { Title: t250(a.title), action_text: a.title || '', owner: a.owner || '', owner_email: a.ownerEmail || '', due: a.due || '',
+        action_status: a.status || 'open', audit_id: a.auditId || '', finding_id: a.findingId || '', level: a.level || '',
+        control_ids_json: JSON.stringify(a.controlIds || []), comment: a.comment || '', closed_at: a.closedAt || '',
+        reminders_json: JSON.stringify(a.reminders || []), v1_id: a.v1Id || '' };
     },
     from: function (f) {
-      return { id: f.af_id, title: f.action_text || f.Title || '', owner: f.owner || '', due: f.due || '',
-        status: f.action_status === 'closed' ? 'closed' : 'open', auditId: f.audit_id || '',
+      return { id: f.af_id, title: f.action_text || f.Title || '', owner: f.owner || '', ownerEmail: f.owner_email || '', due: f.due || '',
+        status: f.action_status === 'closed' ? 'closed' : 'open', auditId: f.audit_id || '', findingId: f.finding_id || '', level: f.level || '',
         controlIds: jparse(f.control_ids_json, []), comment: f.comment || '', closedAt: f.closed_at || '',
-        v1Id: f.v1_id || '' };
+        reminders: jparse(f.reminders_json, []), v1Id: f.v1_id || '' };
     }
   }
 };
+
+// Ajoute les colonnes manquantes aux listes AF2_* déjà créées (évolutions de schéma)
+async function ensureAF2Columns() {
+  var siteId = await getSiteId();
+  for (var name in AF2_SCHEMAS) {
+    try {
+      var listId = await getListId(name);
+      var cols = await graphCall('GET', '/sites/' + siteId + '/lists/' + listId + '/columns?$select=name');
+      var have = {};
+      (cols.value || []).forEach(function (c) { have[c.name] = 1; });
+      for (var i = 0; i < AF2_SCHEMAS[name].length; i++) {
+        var col = AF2_SCHEMAS[name][i];
+        if (!have[col.name]) { console.log('[AF2] Ajout colonne', name, col.name); await graphCall('POST', '/sites/' + siteId + '/lists/' + listId + '/columns', col); }
+      }
+    } catch (e) { console.warn('[AF2] colonnes', name, e.message); }
+  }
+}
 
 // ═══════════════════════════════════════════════════════════════════
 //  STORE
@@ -166,13 +217,10 @@ var Store = {
     if (S.mode === 'sp') {
       Object.assign(LIST_SCHEMAS, AF2_SCHEMAS);
       await Store._spIdentify();
+      await ensureAF2Columns();
       await Store._spLoad();
-    } else {
-      Store._demoLoad();
-    }
+    } else Store._demoLoad();
   },
-
-  // Même logique que la V1 : session Azure Static Web Apps, puis contrôle dans AF_Users
   _spIdentify: async function () {
     var email = '';
     try {
@@ -189,50 +237,40 @@ var Store = {
     var raw = [];
     try { raw = await listItems('AF_Users'); } catch (e) { raw = []; }
     S.users = raw.map(function (r) {
-      var f = r.fields;
-      var name = f.name || f.Title || f.email || '';
-      return { id: f.af_id || f.email, name: name, email: (f.email || '').toLowerCase(), role: f.role || 'viewer',
-        initials: f.initials || initials(name), status: f.status || 'actif' };
+      var f = r.fields, name = f.name || f.Title || f.email || '';
+      return { id: f.af_id || f.email, name: name, email: (f.email || '').toLowerCase(), role: f.role || 'viewer', initials: f.initials || initials(name), status: f.status || 'actif' };
     }).filter(function (u) { return u.status === 'actif'; });
     var u = S.users.find(function (x) { return x.email === email; });
     if (!u) throw new Error('ACCESS_DENIED:' + email);
     S.user = u;
-    window.CU = { role: S.user.role, name: S.user.name, email: S.user.email };
+    window.CU = { role: u.role, name: u.name, email: u.email };
   },
-
   _spLoad: async function () {
     var keys = ['processes', 'risks', 'plan', 'actions'];
-    var res = await Promise.all(keys.map(function (k) {
-      return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); return []; });
-    }));
-    keys.forEach(function (k, i) {
-      S[k] = res[i].map(function (r) { return MAP[k].from(r.fields); }).filter(function (x) { return x.id; });
-    });
+    var res = await Promise.all(keys.map(function (k) { return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); return []; }); }));
+    keys.forEach(function (k, i) { S[k] = res[i].map(function (r) { return MAP[k].from(r.fields); }).filter(function (x) { return x.id; }); });
     var ad = [];
     try { ad = await listItems('AF2_AuditData'); } catch (e) { ad = []; }
     S.auditData = {};
     ad.forEach(function (r) {
       var f = r.fields;
       if (!f.af_id) return;
-      S.auditData[f.af_id] = normAuditData({ steps: jparse(f.steps_json, null), controls: jparse(f.controls_json, []) });
+      S.auditData[f.af_id] = normAuditData({ steps: jparse(f.steps_json, null), controls: jparse(f.controls_json, []),
+        tests: jparse(f.tests_json, []), findings: jparse(f.findings_json, []) });
     });
   },
-
+  DEMO_KEY: 'AF2_DEMO_V4',
   _demoLoad: function () {
-    var raw = jparse(localStorage.getItem('AF2_DEMO'), null);
-    if (!raw) raw = demoSeed();
+    var raw = jparse(localStorage.getItem(Store.DEMO_KEY), null) || demoSeed();
     Object.assign(S, raw);
     Object.keys(S.auditData).forEach(function (k) { normAuditData(S.auditData[k]); });
     S.user = S.users[0];
   },
   _demoPersist: function () {
-    localStorage.setItem('AF2_DEMO', JSON.stringify({ users: S.users, risks: S.risks, processes: S.processes,
-      plan: S.plan, actions: S.actions, auditData: S.auditData }));
+    localStorage.setItem(Store.DEMO_KEY, JSON.stringify({ users: S.users, risks: S.risks, processes: S.processes, plan: S.plan, actions: S.actions, auditData: S.auditData }));
   },
-
   save: async function (kind, obj) {
-    var arr = S[kind];
-    var i = arr.findIndex(function (x) { return x.id === obj.id; });
+    var arr = S[kind], i = arr.findIndex(function (x) { return x.id === obj.id; });
     if (i >= 0) arr[i] = obj; else arr.push(obj);
     if (S.mode === 'demo') return Store._demoPersist();
     await spUpsert(MAP[kind].list, obj.id, MAP[kind].to(obj));
@@ -242,20 +280,16 @@ var Store = {
     if (S.mode === 'demo') return Store._demoPersist();
     await spDelete(MAP[kind].list, id);
   },
-  getAudit: function (id) {
-    if (!S.auditData[id]) S.auditData[id] = emptyAuditData();
-    return S.auditData[id];
-  },
+  getAudit: function (id) { if (!S.auditData[id]) S.auditData[id] = emptyAuditData(); return S.auditData[id]; },
   saveAudit: async function (id) {
     var d = Store.getAudit(id);
     if (S.mode === 'demo') return Store._demoPersist();
-    await spUpsert('AF2_AuditData', id, { Title: id, steps_json: JSON.stringify(d.steps), controls_json: JSON.stringify(d.controls) });
+    await spUpsert('AF2_AuditData', id, { Title: id, steps_json: JSON.stringify(d.steps), controls_json: JSON.stringify(d.controls),
+      tests_json: JSON.stringify(d.tests), findings_json: JSON.stringify(d.findings) });
   },
-  // Upload → SharePoint /AuditFlow/Audits/{année}/{mission}/{n - étape}/
   uploadDoc: async function (audit, stepIdx, file) {
     if (S.mode === 'demo') return { id: uid('doc'), name: file.name, url: '', by: S.user.name, date: today() };
-    var folder = ['AuditFlow', 'Audits', String(audit.year), _slugifyForSharePoint(audit.title),
-      (stepIdx + 1) + ' - ' + _slugifyForSharePoint(AF2.STEPS[stepIdx])];
+    var folder = ['AuditFlow', 'Audits', String(audit.year), _slugifyForSharePoint(audit.title), (stepIdx + 1) + ' - ' + _slugifyForSharePoint(AF2.STEPS[stepIdx])];
     await _ensureFolderPath(folder);
     var item = await uploadFileToSharePoint(folder.join('/'), file.name, file);
     return { id: uid('doc'), name: file.name, url: item.webUrl, itemId: item.id, by: S.user.name, date: today() };
@@ -264,6 +298,30 @@ var Store = {
     if (S.mode === 'demo' || !doc.itemId) return;
     try { var driveId = await getDriveId(); await graphCall('DELETE', '/drives/' + driveId + '/items/' + doc.itemId); }
     catch (e) { console.warn('[AF2] delete doc', e.message); }
+  },
+  // Envoi d'un e-mail au nom de l'utilisateur connecté (Graph /me/sendMail, permission Mail.Send déjà utilisée par la V1)
+  sendMail: async function (to, cc, subject, html) {
+    if (S.mode === 'demo') return { demo: true };
+    var tok = await getGraphToken();
+    if (tok && typeof tok === 'object') tok = tok.accessToken || tok.token;
+    var rec = function (arr) { return arr.filter(isEmail).map(function (e) { return { emailAddress: { address: e } }; }); };
+    var res = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { subject: subject, body: { contentType: 'HTML', content: html }, toRecipients: rec(to), ccRecipients: rec(cc || []) }, saveToSentItems: true })
+    });
+    if (!res.ok) { var t = ''; try { t = (await res.json()).error.message; } catch (e) {} throw new Error('Envoi refusé (' + res.status + ') ' + t); }
+    return { sent: true };
+  },
+  seedProcesses: async function () {
+    var have = {};
+    S.processes.forEach(function (p) { have[slug(p.name)] = p; });
+    var n = 0;
+    for (var i = 0; i < PROCESS_REFERENTIAL.length; i++) {
+      var d = PROCESS_REFERENTIAL[i][0], name = PROCESS_REFERENTIAL[i][1], ex = have[slug(name)];
+      if (ex) { if (ex.domain !== d || ex.archived) { ex = clone(ex); ex.domain = d; ex.archived = false; await Store.save('processes', ex); } continue; }
+      await Store.save('processes', { id: 'pr_' + slug(name), domain: d, name: name, archived: false }); n++;
+    }
+    return n;
   }
 };
 
@@ -279,47 +337,82 @@ function auditStatus(a) {
   if (st.some(function (x) { return x !== 'todo'; })) return 'wip';
   return 'todo';
 }
+// Audit « clôturé » au sens de la maîtrise initiale : étape Rapport faite
+function auditClosed(a) { var d = S.auditData[a.id]; return !!(d && d.steps[4].status === 'done'); }
 function statusLabel(k) { var s = AF2.STEP_STATUS.find(function (x) { return x.k === k; }); return s ? s.l : k; }
 function opinionOf(k) { return AF2.OPINIONS.find(function (o) { return o.k === k; }) || null; }
+function ftypeLabel(k) { var f = AF2.FTYPES.find(function (x) { return x.k === k; }); return f ? f.l : k; }
+function levelLabel(k) { var f = AF2.LEVELS.find(function (x) { return x.k === k; }); return f ? f.l : '—'; }
 
-function actionsForControl(ctrlId) {
-  return S.actions.filter(function (a) { return (a.controlIds || []).indexOf(ctrlId) >= 0; });
-}
-// red = action ouverte · green = testé sans action ouverte · grey = non testé
-function controlState(c) {
-  var acts = actionsForControl(c.id);
-  var open = acts.filter(function (a) { return a.status === 'open'; }).length;
-  var tested = c.tests.length && c.tests.every(function (t) { return t.result === 'Pass' || t.result === 'Fail'; });
-  var anyFail = c.tests.some(function (t) { return t.result === 'Fail'; });
-  var state = open ? 'red' : (tested || (anyFail && acts.length) ? 'green' : 'grey');
-  return { state: state, open: open, total: acts.length, failNoAction: anyFail && !acts.length };
-}
+function findFinding(auditId, fid) { var d = S.auditData[auditId]; return d ? d.findings.find(function (f) { return f.id === fid; }) || null : null; }
+// Niveau d'une action : hérité du finding, sinon saisi (actions legacy)
+function actionLevel(x) { var f = x.auditId && x.findingId ? findFinding(x.auditId, x.findingId) : null; return (f && f.level) || x.level || ''; }
+function actionDue(x) { return dueDate(x.due); }
+function actionLate(x, ref) { var d = actionDue(x); return x.status === 'open' && d && d < (ref || today()); }
+// Action clôturée à une date donnée (clôture sans date connue = considérée clôturée)
+function closedAt(x, date) { return x.status === 'closed' && (!date || !x.closedAt || x.closedAt <= date); }
 
-// Contrôles d'un risque : uniquement audits Process rattachés à un process du risque
-function controlsForRisk(risk, latestOnly) {
-  var procs = risk.processIds || [];
-  var audits = S.plan.filter(function (a) {
-    return a.type === 'Process' && (a.processIds || []).some(function (p) { return procs.indexOf(p) >= 0; });
+function actionsForControl(auditId, ctrlId) {
+  var d = S.auditData[auditId];
+  var fids = d ? d.findings.filter(function (f) { return f.controlIds.indexOf(ctrlId) >= 0; }).map(function (f) { return f.id; }) : [];
+  return S.actions.filter(function (a) {
+    return (a.controlIds || []).indexOf(ctrlId) >= 0 || (a.auditId === auditId && a.findingId && fids.indexOf(a.findingId) >= 0);
   });
-  if (latestOnly) {
-    var keep = {};
-    audits.forEach(function (a) {
-      (a.processIds || []).forEach(function (p) {
-        if (procs.indexOf(p) < 0) return;
-        if (!keep[p] || keep[p].year < a.year) keep[p] = a;
-      });
-    });
-    var ids = {};
-    Object.keys(keep).forEach(function (p) { ids[keep[p].id] = true; });
-    audits = audits.filter(function (a) { return ids[a.id]; });
-  }
+}
+function testsForControl(d, ctrlId) { return d.tests.filter(function (t) { return t.controlIds.indexOf(ctrlId) >= 0; }); }
+
+// Maîtrise initiale (résultat de l'audit, sans tenir compte des actions)
+//   green = En place (Pass) · orange = À renforcer (Fail) · red = À mettre en place (design) · todo = non évalué
+function initialState(d, c) {
+  if (!c.existing) return 'red';
+  var tests = testsForControl(d, c.id);
+  if (tests.some(function (t) { return t.result === 'Fail'; })) return 'orange';
+  if (tests.length && tests.every(function (t) { return t.result === 'Pass'; })) return 'green';
+  return 'todo';
+}
+// Maîtrise à une date : un contrôle défaillant passe au vert quand 100 % de ses actions sont clôturées à cette date
+function controlState(auditId, c, date) {
+  var d = S.auditData[auditId] || emptyAuditData();
+  var acts = actionsForControl(auditId, c.id);
+  var nClosed = acts.filter(function (a) { return closedAt(a, date); }).length;
+  var open = acts.length - nClosed;
+  var base = initialState(d, c);
+  var deficient = base === 'red' || base === 'orange';
+  var remediated = deficient && acts.length > 0 && open === 0;
+  var inFinding = d.findings.some(function (f) { return f.controlIds.indexOf(c.id) >= 0; });
+  return { state: remediated ? 'green' : base, base: base, open: open, total: acts.length, tests: testsForControl(d, c.id),
+    deficient: deficient, remediated: remediated, noFinding: deficient && !inFinding, noAction: deficient && !acts.length };
+}
+function stateLabel(st) { return st.remediated ? 'Remédié' : AF2.CSTATE[st.state]; }
+
+function groupControls(filter, keyFn, latestOnly) {
   var out = [];
-  audits.forEach(function (a) {
+  S.plan.forEach(function (a) {
+    if (a.type !== 'Process') return;
     var d = S.auditData[a.id];
     if (!d) return;
-    d.controls.forEach(function (c) { out.push({ audit: a, control: c, st: controlState(c) }); });
+    d.controls.forEach(function (c) { if (filter(c, a)) out.push({ audit: a, control: c, st: controlState(a.id, c) }); });
   });
+  if (latestOnly && keyFn) {
+    var best = {};
+    out.forEach(function (x) { var k = keyFn(x); if (!best[k] || best[k] < x.audit.year) best[k] = x.audit.year; });
+    out = out.filter(function (x) { return x.audit.year === best[keyFn(x)]; });
+  }
   return out;
+}
+function controlsForRisk(risk, latestOnly) {
+  return groupControls(function (c) { return c.riskId === risk.id; }, function (x) { return x.control.processId || x.audit.id; }, latestOnly);
+}
+function controlsForProcess(p, latestOnly) {
+  return groupControls(function (c) { return c.processId === p.id; }, function () { return p.id; }, latestOnly);
+}
+function risksForProcessIds(pids) { return S.risks.filter(function (r) { return (r.processIds || []).some(function (p) { return pids.indexOf(p) >= 0; }); }); }
+function risksCoveredByAudit(a) {
+  var ids = {};
+  risksForProcessIds(a.processIds || []).forEach(function (r) { ids[r.id] = 1; });
+  var d = S.auditData[a.id];
+  if (d) d.controls.forEach(function (c) { if (c.riskId) ids[c.riskId] = 1; });
+  return S.risks.filter(function (r) { return ids[r.id]; }).sort(function (x, y) { return (x.ref || 'zz').localeCompare(y.ref || 'zz'); });
 }
 
 function riskScore(x) { return (x && x.p && x.i) ? x.p * x.i : 0; }
@@ -332,29 +425,56 @@ function riskLevel(score) {
 }
 function allControls() {
   var out = [];
-  S.plan.forEach(function (a) {
-    var d = S.auditData[a.id];
-    if (!d) return;
-    d.controls.forEach(function (c) { out.push({ audit: a, control: c }); });
-  });
+  S.plan.forEach(function (a) { var d = S.auditData[a.id]; if (d) d.controls.forEach(function (c) { out.push({ audit: a, control: c }); }); });
   return out;
 }
 function findControl(id) { return allControls().find(function (x) { return x.control.id === id; }) || null; }
 
+// ── Reporting : distribution de maîtrise (Mi / Mf à date) ─────────
+// opts : {years:[], types:['Process'], closedOnly:true, riskId:'', processId:''}
+function reportPopulation(opts) {
+  var out = [];
+  S.plan.forEach(function (a) {
+    if ((opts.types || ['Process']).indexOf(a.type) < 0) return;
+    if (opts.years && opts.years.length && opts.years.indexOf(String(a.year)) < 0) return;
+    if (opts.closedOnly && !auditClosed(a)) return;
+    var d = S.auditData[a.id];
+    if (!d) return;
+    d.controls.forEach(function (c) {
+      if (opts.riskId && c.riskId !== opts.riskId) return;
+      if (opts.processId && c.processId !== opts.processId) return;
+      out.push({ audit: a, control: c, d: d });
+    });
+  });
+  return out;
+}
+// date = null → maîtrise initiale (Mi) ; date = 'YYYY-MM-DD' → maîtrise à date (Mf)
+function distribution(pop, date) {
+  var n = { green: 0, orange: 0, red: 0, todo: 0 };
+  pop.forEach(function (x) {
+    if (date === null) n[initialState(x.d, x.control)]++;
+    else n[controlState(x.audit.id, x.control, date).state]++;
+  });
+  n.total = n.green + n.orange + n.red;   // contrôles évalués (hors « à tester »)
+  return n;
+}
+
 // ═══════════════════════════════════════════════════════════════════
 //  REPRISE V1 → V2 (lecture seule sur les listes AF_*)
 // ═══════════════════════════════════════════════════════════════════
-// V1: 0 Scope · 1 WP · 2 Kick Off · 3 ITW · 4 Flowcharts · 5 Testings · 6 Report · 7 Restitution · 8 Mgt Resp · 9 Exec
 var V1_TO_V2_STEP = { 0: 0, 2: 0, 3: 1, 4: 1, 1: 2, 5: 3, 6: 4, 7: 4, 9: 4, 8: 5 };
 var V2_FROM_V1 = [[0, 2], [3, 4], [1], [5], [6, 7, 9], [8]];
+function v1Level(s) {
+  s = String(s || '').toLowerCase();
+  if (/high|élev|eleve|major|critical|critique|haut|3/.test(s)) return 'high';
+  if (/low|faible|minor|bas|1/.test(s)) return 'low';
+  return s ? 'medium' : '';
+}
 
 var Migration = {
   prepare: async function () {
     var L = async function (n) { try { return (await listItems(n)).map(function (r) { return r.fields; }); } catch (e) { return []; } };
-    var v1 = {
-      proc: await L('AF_Processes'), risks: await L('AF_RiskUniverse'), plan: await L('AF_AuditPlan'),
-      data: await L('AF_AuditData'), actions: await L('AF_Actions')
-    };
+    var v1 = { proc: await L('AF_Processes'), risks: await L('AF_RiskUniverse'), plan: await L('AF_AuditPlan'), data: await L('AF_AuditData'), actions: await L('AF_Actions') };
     var out = { processes: [], risks: [], plan: [], auditData: {}, actions: [], warnings: [] };
     var unknownAud = {};
     var mapAuditor = function (code) {
@@ -364,92 +484,109 @@ var Migration = {
       if (m.length) return m[0].id;
       unknownAud[code] = 1; return code;
     };
-
+    var refBySlug = {};
+    PROCESS_REFERENTIAL.forEach(function (r) { refBySlug[slug(r[1])] = r; });
+    var procMap = {};
     v1.proc.forEach(function (f) {
       if (!f.af_id) return;
-      out.processes.push({ id: f.af_id, domain: f.dom || '', name: f.proc || f.Title || '', archived: !!f.archived && f.archived !== 'false' });
+      var name = f.proc || f.Title || '', ref = refBySlug[slug(name)];
+      var id = ref ? 'pr_' + slug(ref[1]) : f.af_id;
+      procMap[f.af_id] = id;
+      if (!out.processes.some(function (p) { return p.id === id; }))
+        out.processes.push({ id: id, domain: ref ? ref[0] : (f.dom || ''), name: ref ? ref[1] : name, archived: !!f.archived && f.archived !== 'false' });
     });
+    PROCESS_REFERENTIAL.forEach(function (r) {
+      var id = 'pr_' + slug(r[1]);
+      if (!out.processes.some(function (p) { return p.id === id; })) out.processes.push({ id: id, domain: r[0], name: r[1], archived: false });
+    });
+    var mp = function (id) { return procMap[id] || id; };
     var groupRisks = v1.risks.filter(function (f) { return f.af_id && (f.level || 'group') === 'group'; });
     groupRisks.forEach(function (f) {
       var p = AF2.PROB.indexOf(f.probability) + 1, i = AF2.IMPACT.indexOf(f.impact) + 1;
-      var procIds = v1.proc.filter(function (pf) { return (jparse(pf.risk_refs_json, []) || []).indexOf(f.af_id) >= 0; }).map(function (pf) { return pf.af_id; });
-      v1.risks.filter(function (c) { return c.parent_id === f.af_id; }).forEach(function (c) {
-        v1.proc.forEach(function (pf) {
-          if ((jparse(pf.risk_refs_json, []) || []).indexOf(c.af_id) >= 0 && procIds.indexOf(pf.af_id) < 0) procIds.push(pf.af_id);
-        });
+      var ids = [f.af_id].concat(v1.risks.filter(function (c) { return c.parent_id === f.af_id; }).map(function (c) { return c.af_id; }));
+      var procIds = [];
+      v1.proc.forEach(function (pf) {
+        var refs = jparse(pf.risk_refs_json, []) || [];
+        if (refs.some(function (r) { return ids.indexOf(r) >= 0; }) && procIds.indexOf(mp(pf.af_id)) < 0) procIds.push(mp(pf.af_id));
       });
-      out.risks.push({ id: f.af_id, ref: '', title: f.risk_title || f.Title || '', description: f.description || '',
-        owner: '', gross: { p: 0, i: 0 }, net: { p: p > 0 ? p : 0, i: i > 0 ? i : 0 }, processIds: procIds, comment: '' });
+      out.risks.push({ id: f.af_id, ref: '', title: f.risk_title || f.Title || '', description: f.description || '', owner: '',
+        gross: { p: 0, i: 0 }, net: { p: p > 0 ? p : 0, i: i > 0 ? i : 0 }, processIds: procIds, comment: '' });
     });
 
     var dataById = {};
     v1.data.forEach(function (f) { if (f.af_id) dataById[f.af_id] = f; });
-    var findingCtrl = {};
+    var findingLevel = {};
     v1.plan.forEach(function (f) {
       if (!f.af_id) return;
-      var df = dataById[f.af_id] || {};
-      var maturity = jparse(df.maturity_json, null);
+      var df = dataById[f.af_id] || {}, maturity = jparse(df.maturity_json, null);
       var procIds = jparse(f.process_ids_json, null);
       if (!Array.isArray(procIds) || !procIds.length) procIds = f.process_id ? [f.process_id] : [];
+      procIds = procIds.map(mp);
       var bu = [f.entite, (jparse(f.pays, []) || []).join(', ')].filter(Boolean).join(' – ');
-      var a = { id: f.af_id, v1Id: f.af_id, type: AF2.TYPES.indexOf(f.type) >= 0 ? f.type : 'Other',
-        title: f.titre || f.Title || '', year: parseInt(f.annee) || new Date().getFullYear(),
+      var month = f.date_debut ? new Date(f.date_debut).getMonth() : NaN;
+      var a = { id: f.af_id, v1Id: f.af_id, type: AF2.TYPES.indexOf(f.type) >= 0 ? f.type : 'Other', title: f.titre || f.Title || '',
+        year: parseInt(f.annee) || new Date().getFullYear(), period: isNaN(month) ? '' : 'Q' + (Math.floor(month / 3) + 1),
         auditors: (jparse(f.auditeurs, []) || []).map(mapAuditor).filter(function (v, i, arr) { return arr.indexOf(v) === i; }),
-        processIds: procIds, bu: bu, category: f.categorie || '',
-        opinion: maturity && maturity.level ? maturity.level : '', manualStatus: '' };
+        processIds: procIds, bu: bu, category: f.categorie || '', opinion: maturity && maturity.level ? maturity.level : '', manualStatus: '', closedAt: '' };
       var statut = f.statut || 'Planifié', base = statut.split('|')[0];
       var cur = statut.indexOf('|') > 0 ? parseInt(statut.split('|')[1]) : (f.step_num != null && f.step_num !== '' ? parseInt(f.step_num) : (base === 'En cours' ? 0 : -1));
       var closed = base === 'Clôturé' || base === 'Fait';
       if (a.type === 'Other') a.manualStatus = closed ? 'done' : (base === 'Planifié' ? 'todo' : 'wip');
       out.plan.push(a);
 
-      var d = emptyAuditData();
-      var stepStates = jparse(df.step_states_json, {}) || {};
+      var d = emptyAuditData(), stepStates = jparse(df.step_states_json, {}) || {};
       V2_FROM_V1.forEach(function (olds, i) {
-        if (closed) { d.steps[i].status = 'done'; }
+        if (closed) d.steps[i].status = 'done';
         else if (cur >= 0) {
-          var allBefore = olds.every(function (o) { return o < cur; });
-          var touches = olds.some(function (o) { return o <= cur; });
+          var allBefore = olds.every(function (o) { return o < cur; }), touches = olds.some(function (o) { return o <= cur; });
           d.steps[i].status = allBefore ? 'done' : (touches ? 'wip' : 'todo');
         }
         olds.forEach(function (o) {
           var ss = stepStates[o];
-          if (ss && ss.status === 'reviewed') {
-            d.steps[i].review = { comment: d.steps[i].review.comment || '', by: ss.reviewedBy || '', date: (ss.reviewedAt || '').slice(0, 10), validated: true };
-          }
+          if (ss && ss.status === 'reviewed') d.steps[i].review = { comment: '', by: ss.reviewedBy || '', date: (ss.reviewedAt || '').slice(0, 10), validated: true };
         });
       });
       (jparse(df.docs_json, []) || []).forEach(function (doc) {
-        var s = V1_TO_V2_STEP[doc.step];
-        if (s === undefined) s = 0;
-        d.steps[s].docs.push({ id: doc.id || uid('doc'), name: doc.name, url: doc.url || '', itemId: doc.itemId || '',
-          by: doc.uploadedBy || '', date: (doc.uploadedAt || '').slice(0, 10) });
+        var s = V1_TO_V2_STEP[doc.step]; if (s === undefined) s = 0;
+        d.steps[s].docs.push({ id: doc.id || uid('doc'), name: doc.name, url: doc.url || '', itemId: doc.itemId || '', by: doc.uploadedBy || '', date: (doc.uploadedAt || '').slice(0, 10) });
       });
-      var ctrls = (jparse(df.controls_json, {}) || {})[4] || [];
-      ctrls.forEach(function (c, k) {
+      ((jparse(df.controls_json, {}) || {})[4] || []).forEach(function (c, k) {
         var owner = typeof c.owner === 'object' && c.owner ? (c.owner.name || c.owner.email || '') : (c.owner || '');
-        d.controls.push({ id: c.id || uid('c'), code: c.code || ('C' + (k + 1)),
-          desc: [c.name, c.description].filter(function (x) { return x && x !== 'Contrôle à décrire'; }).join(' — '),
-          owner: owner, tests: [{ id: uid('t'), code: 'T' + (k + 1), desc: c.testProcedure || c.testNature || '',
-            result: c.finalized ? (c.result === 'pass' ? 'Pass' : (c.result === 'fail' ? 'Fail' : '')) : '' }] });
+        var cid = c.id || uid('c');
+        d.controls.push(normControl({ id: cid, processId: procIds[0] || '', code: c.code || ('C' + (k + 1)),
+          desc: [c.name, c.description].filter(function (x) { return x && x !== 'Contrôle à décrire'; }).join(' — '), owner: owner,
+          existing: c.design !== 'absent' && c.exists !== false,
+          ctype: /auto|it/i.test(c.nature || '') ? (/dependent|dépendant/i.test(c.nature || '') ? 'IT Dependent' : 'IT') : (c.nature ? 'Manual' : ''),
+          freq: c.frequency || '' }));
+        if (c.testProcedure || c.finalized)
+          d.tests.push({ id: uid('t'), code: 'T' + (d.tests.length + 1), desc: c.testProcedure || c.testNature || '', controlIds: [cid],
+            result: c.finalized ? (c.result === 'pass' ? 'Pass' : (c.result === 'fail' ? 'Fail' : '')) : '' });
       });
-      var wpb = jparse(df.work_program_bu_json, { processes: [] }) || { processes: [] };
-      (wpb.processes || []).forEach(function (wpp) {
+      ((jparse(df.work_program_bu_json, { processes: [] }) || {}).processes || []).forEach(function (wpp) {
         (wpp.tests || []).forEach(function (t, k) {
-          d.controls.push({ id: t.id || uid('c'), code: t.code || ('BU' + (k + 1)), desc: t.statement || '',
-            owner: (wpp.owners || []).map(function (o) { return o.name; }).join(', '),
-            tests: [{ id: uid('t'), code: t.code || ('T' + (k + 1)), desc: t.objective || '', result: '' }] });
+          var cid = t.id || uid('c');
+          d.controls.push(normControl({ id: cid, processId: mp(wpp.auditProcessId || ''), code: t.code || ('BU' + (k + 1)), desc: t.statement || '',
+            owner: (wpp.owners || []).map(function (o) { return o.name; }).join(', ') }));
+          d.tests.push({ id: uid('t'), code: 'T' + (d.tests.length + 1), desc: t.objective || '', controlIds: [cid], result: '' });
         });
       });
+      (jparse(df.findings_json, []) || []).forEach(function (fd, k) {
+        var title = fd.title || fd.titre || fd.name || fd.observation || ('Finding ' + (k + 1));
+        var type = /design/i.test((fd.type || '') + (fd.issueType || '') + (fd.category || '')) ? 'design' : 'operating';
+        var level = v1Level(fd.rating || fd.severity || fd.risk || fd.riskLevel || fd.priority || fd.level) || 'medium';
+        findingLevel[fd.id] = level;
+        d.findings.push({ id: fd.id || uid('f'), code: 'F' + (k + 1), title: title, desc: fd.description || fd.fact || '', type: type, level: level, controlIds: fd.controlIds || [] });
+      });
       out.auditData[a.id] = d;
-      (jparse(df.findings_json, []) || []).forEach(function (fd) { findingCtrl[fd.id] = fd.controlIds || []; });
       (jparse(df.mgt_resp_json, []) || []).forEach(function (mr) {
         if (mr.pushed) return;
         (mr.actions || []).forEach(function (ac) {
           if (!ac.action) return;
-          out.actions.push({ id: ac.id || uid('ac'), v1Id: ac.id || '', title: ac.action, owner: ac.owner || '',
-            due: (ac.year || '') + (ac.quarter ? '-' + ac.quarter : ''), status: 'open', auditId: a.id,
-            controlIds: findingCtrl[mr.findingId] || [], comment: 'Repris de V1 (réponse management)', closedAt: '' });
+          var em = typeof ac.owner === 'object' && ac.owner ? ac.owner.email : (ac.ownerEmail || ac.email || '');
+          out.actions.push({ id: ac.id || uid('ac'), v1Id: ac.id || '', title: ac.action,
+            owner: typeof ac.owner === 'object' && ac.owner ? (ac.owner.name || '') : (ac.owner || ''), ownerEmail: isEmail(em) ? em : '',
+            due: (ac.year || '') + (ac.quarter ? '-' + ac.quarter : ''), status: 'open', auditId: a.id, findingId: mr.findingId || '', level: '',
+            controlIds: [], comment: 'Repris de V1 (réponse management)', closedAt: '', reminders: [] });
         });
       });
     });
@@ -457,23 +594,23 @@ var Migration = {
     var titleToId = {};
     out.plan.forEach(function (a) { titleToId[(a.title || '').toLowerCase()] = a.id; });
     v1.actions.forEach(function (f) {
-      if (!f.af_id) return;
-      if (out.actions.some(function (x) { return x.id === f.af_id; })) return;
+      if (!f.af_id || out.actions.some(function (x) { return x.id === f.af_id; })) return;
       var auditId = f.audit_id || titleToId[(f.audit || '').toLowerCase()] || '';
-      var st = (f.status || '').toLowerCase();
-      var closed = /fait|clôtur|clotur|done|implement|termin/.test(st);
-      out.actions.push({ id: f.af_id, v1Id: f.af_id, title: f.Title || f.finding_title || '', owner: f.owner_name || f.resp || '',
+      var closed = /fait|clôtur|clotur|done|implement|termin/.test((f.status || '').toLowerCase());
+      var em = f.owner_email || f.email || f.resp_email || '';
+      out.actions.push({ id: f.af_id, v1Id: f.af_id, title: f.Title || f.finding_title || '', owner: f.owner_name || f.resp || '', ownerEmail: isEmail(em) ? em : '',
         due: (f.year || '') + (f.quarter ? '-' + f.quarter : ''), status: closed ? 'closed' : 'open', auditId: auditId,
-        controlIds: f.finding_id ? (findingCtrl[f.finding_id] || []) : [],
-        comment: [f.audit && !auditId ? 'Audit V1 : ' + f.audit : '', f.follow_up_notes || ''].filter(Boolean).join(' · '),
-        closedAt: closed ? (f.follow_up_date || '') : '' });
+        findingId: auditId ? (f.finding_id || '') : '', level: auditId && f.finding_id && findingLevel[f.finding_id] ? '' : v1Level(f.priority || f.risk_level || f.level),
+        controlIds: [], comment: [f.audit && !auditId ? 'Audit V1 : ' + f.audit : '', f.follow_up_notes || ''].filter(Boolean).join(' · '),
+        closedAt: closed ? (f.follow_up_date || '').slice(0, 10) : '', reminders: [] });
     });
+    var noMail = out.actions.filter(function (x) { return x.status === 'open' && !x.ownerEmail; }).length;
     if (Object.keys(unknownAud).length) out.warnings.push('Auditeurs V1 non reconnus dans AF_Users : ' + Object.keys(unknownAud).join(', ') + ' — à réaffecter dans les missions.');
-    if (!groupRisks.length) out.warnings.push('Aucun risque de niveau Groupe trouvé dans AF_RiskUniverse : les 14 risques URD seront à créer.');
-    out.warnings.push('Le risque brut n\'existe pas en V1 : il sera à saisir pour chaque risque.');
+    if (!groupRisks.length) out.warnings.push('Aucun risque de niveau Groupe trouvé en V1 : les 14 risques URD seront à créer.');
+    if (noMail) out.warnings.push(noMail + ' action(s) ouverte(s) sans e-mail d\'owner : à compléter pour pouvoir les relancer.');
+    out.warnings.push('À compléter après reprise : risque brut, Risk # (risque URD) des contrôles, niveau High/Medium/Low des findings, dates de clôture des actions déjà clôturées.');
     return out;
   },
-
   run: async function (prep, onProgress) {
     var tasks = [];
     prep.processes.forEach(function (x) { tasks.push(['processes', x]); });
@@ -495,46 +632,118 @@ var Migration = {
 //  JEU DE DÉMONSTRATION
 // ═══════════════════════════════════════════════════════════════════
 function demoSeed() {
+  var P = function (n) { return 'pr_' + slug(n); };
   var users = [
     { id: 'pm', name: 'Philippe Massard', email: 'demo@local', role: 'admin', initials: 'PM' },
     { id: 'ne', name: 'Nisrine Echah', email: 'ne@local', role: 'auditeur', initials: 'NE' },
     { id: 'am', name: 'Alfred Marie Mane', email: 'am@local', role: 'auditeur', initials: 'AM' }
   ];
-  var processes = [
-    { id: 'p1', domain: 'Support', name: 'Treasury & Cash' }, { id: 'p2', domain: 'Deployment', name: 'SaaS Deployment' },
-    { id: 'p3', domain: 'Support', name: 'Cybersecurity & Data' }, { id: 'p4', domain: 'Governance', name: 'Acquisitions & Integration' },
-    { id: 'p5', domain: 'Support', name: 'Finance - Accounting' }, { id: 'p6', domain: 'Distribution', name: 'Customer Success' }
-  ];
+  var processes = PROCESS_REFERENTIAL.map(function (r) { return { id: P(r[1]), domain: r[0], name: r[1], archived: false }; });
   var risks = [
-    { id: 'r1', ref: 'R01', title: 'Cybersécurité', owner: 'CISO', gross: { p: 4, i: 4 }, net: { p: 3, i: 4 }, processIds: ['p3'] },
-    { id: 'r2', ref: 'R02', title: 'Intégration post-acquisition', owner: 'CEO', gross: { p: 4, i: 4 }, net: { p: 3, i: 4 }, processIds: ['p4'] },
-    { id: 'r3', ref: 'R03', title: 'Risques financiers et de trésorerie', owner: 'CFO', gross: { p: 3, i: 3 }, net: { p: 2, i: 3 }, processIds: ['p1', 'p5'] },
-    { id: 'r4', ref: 'R04', title: 'Transition SaaS', owner: 'COO', gross: { p: 3, i: 4 }, net: { p: 2, i: 4 }, processIds: ['p2'] },
-    { id: 'r5', ref: 'R05', title: 'Satisfaction et rétention clients', owner: 'CCO', gross: { p: 3, i: 3 }, net: { p: 2, i: 3 }, processIds: ['p6'] },
-    { id: 'r6', ref: 'R06', title: 'Intelligence artificielle', owner: 'CTO', gross: { p: 3, i: 3 }, net: { p: 3, i: 3 }, processIds: [] }
+    { id: 'r1', ref: 'R01', title: 'Cybersécurité', owner: 'CISO', gross: { p: 4, i: 4 }, net: { p: 3, i: 4 }, processIds: [P('Cybersecurity & Data Management'), P('Infrastructures')] },
+    { id: 'r2', ref: 'R02', title: 'Intégration post-acquisition', owner: 'CEO', gross: { p: 4, i: 4 }, net: { p: 3, i: 4 }, processIds: [P('Acquisitions')] },
+    { id: 'r3', ref: 'R03', title: 'Risques financiers et de trésorerie', owner: 'CFO', gross: { p: 3, i: 3 }, net: { p: 2, i: 3 }, processIds: [P('Treasury & Tax'), P('Accounting & Reporting'), P('OTC')] },
+    { id: 'r4', ref: 'R04', title: 'Transition SaaS', owner: 'COO', gross: { p: 3, i: 4 }, net: { p: 2, i: 4 }, processIds: [P('Product Deployment')] },
+    { id: 'r5', ref: 'R05', title: 'Satisfaction et rétention clients', owner: 'CCO', gross: { p: 3, i: 3 }, net: { p: 2, i: 3 }, processIds: [P('Customer Experience'), P('Subscription & Renewal')] },
+    { id: 'r6', ref: 'R06', title: 'Intelligence artificielle', owner: 'CTO', gross: { p: 3, i: 3 }, net: { p: 3, i: 3 }, processIds: [P('Product Development')] }
   ].map(function (r) { r.description = ''; r.comment = ''; return r; });
   var plan = [
-    { id: 'a1', type: 'Process', title: 'Group Treasury 2026', year: 2026, auditors: ['ne'], processIds: ['p1'], bu: '', opinion: 'some' },
-    { id: 'a2', type: 'Process', title: 'SaaS Deployment 2026', year: 2026, auditors: ['am'], processIds: ['p2'], bu: '', opinion: '' },
-    { id: 'a3', type: 'BU', title: 'SBS India 2026', year: 2026, auditors: ['ne', 'am'], processIds: [], bu: 'SBS – India', opinion: '' },
-    { id: 'a4', type: 'Process', title: 'Cybersecurity 2027', year: 2027, auditors: ['ne'], processIds: ['p3'], bu: '', opinion: '' },
-    { id: 'a5', type: 'Other', title: 'URD – Facteurs de risques', year: 2026, auditors: ['pm'], processIds: [], bu: '', category: 'Risk Management', manualStatus: 'done', opinion: '' }
-  ].map(function (a) { a.category = a.category || ''; a.manualStatus = a.manualStatus || ''; return a; });
+    { id: 'a0', type: 'Process', title: 'OTC 2025', year: 2025, period: 'Q2', auditors: ['ne'], processIds: [P('OTC')], opinion: 'major', closedAt: '2025-07-15' },
+    { id: 'a6', type: 'Process', title: 'Cybersecurity 2025', year: 2025, period: 'Q4', auditors: ['am', 'ne'], processIds: [P('Cybersecurity & Data Management')], opinion: 'some', closedAt: '2025-12-05' },
+    { id: 'a1', type: 'Process', title: 'Group Treasury 2026', year: 2026, period: 'Q3', auditors: ['ne'], processIds: [P('Treasury & Tax')], opinion: 'some', closedAt: '2026-10-15' },
+    { id: 'a2', type: 'Process', title: 'SaaS Deployment 2026', year: 2026, period: 'Q4', auditors: ['am'], processIds: [P('Product Deployment')], opinion: '' },
+    { id: 'a3', type: 'BU', title: 'SBS India 2026', year: 2026, period: 'Q4', auditors: ['ne', 'am'], processIds: [], bu: 'SBS – India', opinion: '' },
+    { id: 'a4', type: 'Process', title: 'Customer Experience 2027', year: 2027, period: 'Q1', auditors: ['ne'], processIds: [P('Customer Experience')], opinion: '' },
+    { id: 'a5', type: 'Other', title: 'URD – Facteurs de risques', year: 2026, period: 'Q4', auditors: ['pm'], processIds: [], category: 'Risk Management', manualStatus: 'done', opinion: '' }
+  ].map(function (a) { a.bu = a.bu || ''; a.category = a.category || ''; a.manualStatus = a.manualStatus || ''; a.closedAt = a.closedAt || ''; return a; });
+
+  var auditData = {}, actions = [], owners = [['Head of Credit', 'credit.manager@demo.local'], ['Billing Manager', 'billing@demo.local'], ['CISO', 'ciso@demo.local'],
+    ['IT Ops Manager', 'itops@demo.local'], ['Group Treasurer', 'treasurer@demo.local'], ['Treasury Manager', 'treasury@demo.local']];
+  var full = function (d) { d.steps.forEach(function (s) { s.status = 'done'; }); };
+  // Génère un audit clôturé : liste [code, desc, risk, existing, result, sous-processus]
+  var build = function (aid, proc, rows, findingsSpec) {
+    var d = emptyAuditData(); full(d);
+    rows.forEach(function (r, i) {
+      var id = aid + '_c' + i;
+      d.controls.push(normControl({ id: id, processId: proc, subProcess: r[5] || '', riskId: r[2], riskDesc: '', code: r[0], existing: r[3], desc: r[1], owner: '', ctype: r[6] || 'Manual', freq: r[7] || 'Monthly' }));
+      if (r[3]) d.tests.push({ id: aid + '_t' + i, code: 'T' + (i + 1), desc: 'Test de ' + r[1].toLowerCase(), controlIds: [id], result: r[4] });
+    });
+    findingsSpec.forEach(function (f, k) {
+      var fid = aid + '_f' + k;
+      d.findings.push({ id: fid, code: 'F' + (k + 1), title: f.t, desc: '', type: f.type, level: f.level, controlIds: f.c.map(function (i) { return aid + '_c' + i; }) });
+      f.acts.forEach(function (ac, j) {
+        var o = owners[ac[3] || 0];
+        actions.push({ id: fid + '_a' + j, title: ac[0], owner: o[0], ownerEmail: o[1], due: ac[1], status: ac[2] ? 'closed' : 'open', closedAt: ac[2] || '',
+          auditId: aid, findingId: fid, level: '', controlIds: [], comment: '', reminders: [] });
+      });
+    });
+    auditData[aid] = d;
+  };
+  var otc = P('OTC'), cyb = P('Cybersecurity & Data Management'), tre = P('Treasury & Tax');
+  build('a0', otc, [
+    ['OTC-01', 'Validation des conditions contractuelles avant facturation', 'r3', true, 'Pass', 'Contract'],
+    ['OTC-02', 'Contrôle de séquence des factures', 'r3', true, 'Pass', 'Billing', 'IT', 'Daily'],
+    ['OTC-03', 'Revue des avoirs au-delà du seuil', 'r3', true, 'Fail', 'Billing'],
+    ['OTC-04', 'Analyse mensuelle de la balance âgée', 'r3', true, 'Fail', 'Collection'],
+    ['OTC-05', 'Politique de limite de crédit client', 'r3', false, '', 'Credit'],
+    ['OTC-06', 'Rapprochement CRM / ERP des commandes', 'r5', true, 'Pass', 'Order'],
+    ['OTC-07', 'Revue des remises commerciales', 'r5', true, 'Fail', 'Order'],
+    ['OTC-08', 'Procédure de relance et de recouvrement', 'r3', false, '', 'Collection'],
+    ['OTC-09', 'Séparation des tâches facturation / encaissement', 'r3', true, 'Pass', 'Cash', 'IT Dependent'],
+    ['OTC-10', 'Validation des écritures de revenus non standards', 'r3', true, 'Fail', 'Revenue']
+  ], [
+    { t: 'Avoirs émis sans approbation', type: 'operating', level: 'high', c: [2], acts: [['Mettre en place un workflow d\'approbation des avoirs', '2025-09-30', '2025-10-20', 1]] },
+    { t: 'Balance âgée non analysée', type: 'operating', level: 'medium', c: [3], acts: [['Instaurer une revue mensuelle formalisée', '2025-12-31', '2026-01-25', 0]] },
+    { t: 'Absence de politique de crédit', type: 'design', level: 'high', c: [4], acts: [['Rédiger et diffuser la politique de crédit', '2026-03-31', '2026-05-12', 0], ['Paramétrer les limites dans l\'ERP', '2026-06-30', '', 0]] },
+    { t: 'Remises non autorisées', type: 'operating', level: 'medium', c: [6], acts: [['Définir une matrice de délégation des remises', '2025-12-31', '2025-12-10', 1]] },
+    { t: 'Recouvrement non formalisé', type: 'design', level: 'medium', c: [7], acts: [['Formaliser la procédure de recouvrement', '2026-06-30', '2026-06-20', 1]] },
+    { t: 'Écritures de revenus non revues', type: 'operating', level: 'high', c: [9], acts: [['Revue trimestrielle par le contrôle de gestion', '2026-09-30', '', 1]] }
+  ]);
+  build('a6', cyb, [
+    ['CYB-01', 'Revue trimestrielle des accès privilégiés', 'r1', true, 'Fail', 'IAM', 'IT Dependent', 'Quarterly'],
+    ['CYB-02', 'Authentification multifacteur sur les accès distants', 'r1', true, 'Pass', 'IAM', 'IT', 'Daily'],
+    ['CYB-03', 'Gestion des correctifs de sécurité', 'r1', true, 'Fail', 'Vulnerability', 'IT Dependent'],
+    ['CYB-04', 'Plan de réponse aux incidents testé', 'r1', false, '', 'Incident', 'Manual', 'Annual'],
+    ['CYB-05', 'Sauvegardes et tests de restauration', 'r1', true, 'Pass', 'Resilience', 'IT'],
+    ['CYB-06', 'Sensibilisation au phishing', 'r1', true, 'Pass', 'Awareness', 'Manual', 'Semi-annual'],
+    ['CYB-07', 'Classification des données sensibles', 'r1', false, '', 'Data', 'Manual', 'Annual'],
+    ['CYB-08', 'Supervision SOC des alertes', 'r1', true, 'Fail', 'Monitoring', 'IT', 'Daily']
+  ], [
+    { t: 'Accès privilégiés non revus', type: 'operating', level: 'high', c: [0], acts: [['Mettre en place la revue trimestrielle des comptes admin', '2026-03-31', '2026-03-28', 2]] },
+    { t: 'Correctifs critiques appliqués hors délai', type: 'operating', level: 'high', c: [2], acts: [['Définir des SLA de patching et un reporting', '2026-06-30', '', 3]] },
+    { t: 'Plan de réponse aux incidents inexistant', type: 'design', level: 'high', c: [3], acts: [['Rédiger le plan de réponse aux incidents', '2026-06-30', '2026-09-15', 2], ['Réaliser un exercice de crise', '2026-12-31', '', 2]] },
+    { t: 'Données non classifiées', type: 'design', level: 'low', c: [6], acts: [['Déployer la politique de classification', '2026-09-30', '2026-09-30', 2]] },
+    { t: 'Alertes SOC non traitées', type: 'operating', level: 'medium', c: [7], acts: [['Revoir les règles d\'escalade du SOC', '2026-03-31', '2026-02-27', 3]] }
+  ]);
   var d1 = emptyAuditData();
   d1.steps.forEach(function (s, i) { s.status = i < 5 ? 'done' : 'wip'; });
   d1.steps[4].review = { comment: 'Rapport revu, opinion confirmée.', by: 'Philippe Massard', date: '2026-10-15', validated: true };
   d1.controls = [
-    { id: 'c1', code: 'TRE-01', desc: 'Rapprochements bancaires mensuels revus et signés', owner: 'Group Treasurer', tests: [{ id: 't1', code: 'T1', desc: 'Revue de 12 rapprochements', result: 'Pass' }] },
-    { id: 'c2', code: 'TRE-02', desc: 'Double signature des paiements > 50 k€', owner: 'Group Treasurer', tests: [{ id: 't2', code: 'T2', desc: 'Échantillon de 25 paiements', result: 'Fail' }] },
-    { id: 'c3', code: 'TRE-03', desc: 'Suivi et autorisation des garanties bancaires', owner: 'Treasury Manager', tests: [{ id: 't3', code: 'T3', desc: 'Revue du registre des garanties', result: 'Fail' }] }
+    { id: 'c1', processId: tre, subProcess: 'Cash management', riskId: 'r3', riskDesc: 'Écarts de trésorerie non détectés', code: 'TRE-01', existing: true, desc: 'Rapprochements bancaires mensuels revus et signés', owner: 'Group Treasurer', ctype: 'Manual', freq: 'Monthly' },
+    { id: 'c2', processId: tre, subProcess: 'Paiements', riskId: 'r3', riskDesc: 'Paiement non autorisé ou frauduleux', code: 'TRE-02', existing: true, desc: 'Double signature des paiements > 50 k€', owner: 'Group Treasurer', ctype: 'IT Dependent', freq: 'Daily' },
+    { id: 'c3', processId: tre, subProcess: 'Garanties', riskId: 'r3', riskDesc: 'Engagements hors bilan non suivis', code: 'TRE-03', existing: false, desc: 'Registre centralisé et autorisation des garanties bancaires', owner: 'Treasury Manager', ctype: 'Manual', freq: 'Quarterly' },
+    { id: 'c4', processId: tre, subProcess: 'Accès bancaires', riskId: 'r1', riskDesc: 'Accès non autorisé aux portails bancaires', code: 'TRE-04', existing: true, desc: 'Revue semestrielle des habilitations aux portails bancaires', owner: 'Treasury Manager', ctype: 'IT Dependent', freq: 'Semi-annual' }
+  ].map(normControl);
+  d1.tests = [
+    { id: 't1', code: 'T1', desc: 'Revue de 12 rapprochements mensuels', controlIds: ['c1'], result: 'Pass' },
+    { id: 't2', code: 'T2', desc: 'Échantillon de 25 paiements : double signature et seuils', controlIds: ['c2'], result: 'Fail' },
+    { id: 't3', code: 'T3', desc: 'Revue des habilitations bancaires et de leur validation', controlIds: ['c4', 'c2'], result: 'Pass' }
   ];
+  d1.findings = [
+    { id: 'f1', code: 'F1', title: 'Paiements sans double signature', desc: '3 paiements sur 25 au-dessus du seuil sans seconde signature.', type: 'operating', level: 'high', controlIds: ['c2'] },
+    { id: 'f2', code: 'F2', title: 'Absence de registre des garanties', desc: 'Pas de suivi centralisé des garanties bancaires émises.', type: 'design', level: 'medium', controlIds: ['c3'] }
+  ];
+  auditData.a1 = d1;
+  actions.push(
+    { id: 'ac1', title: 'Paramétrer la double validation dans l\'outil de paiement', owner: 'Group Treasurer', ownerEmail: 'treasurer@demo.local', due: '2027-03-31', status: 'open', auditId: 'a1', findingId: 'f1', level: '', controlIds: [], comment: '', closedAt: '', reminders: [] },
+    { id: 'ac2', title: 'Mettre en place un registre centralisé des garanties', owner: 'Treasury Manager', ownerEmail: 'treasury@demo.local', due: '2026-12-15', status: 'closed', auditId: 'a1', findingId: 'f2', level: '', controlIds: [], comment: '', closedAt: '2026-11-30', reminders: [] },
+    { id: 'ac3', title: 'Formaliser la politique de gestion des accès privilégiés', owner: 'CISO', ownerEmail: 'ciso@demo.local', due: '2026-10-31', status: 'open', auditId: '', findingId: '', level: 'medium', controlIds: [], comment: 'Action legacy', closedAt: '', reminders: ['2026-11-15'] }
+  );
+  var dep = P('Product Deployment');
   var d2 = emptyAuditData();
   d2.steps[0].status = 'done'; d2.steps[1].status = 'done'; d2.steps[2].status = 'wip';
-  d2.controls = [{ id: 'c4', code: 'SAS-01', desc: 'Go-live validé par comité de déploiement', owner: 'Head of Delivery', tests: [{ id: 't4', code: 'T1', desc: 'Revue des PV de go-live', result: '' }] }];
-  var actions = [
-    { id: 'ac1', title: 'Paramétrer la double validation dans l\'outil de paiement', owner: 'Group Treasurer', due: '2027-Q1', status: 'open', auditId: 'a1', controlIds: ['c2'], comment: '', closedAt: '' },
-    { id: 'ac2', title: 'Mettre en place un registre centralisé des garanties', owner: 'Treasury Manager', due: '2026-12', status: 'closed', auditId: 'a1', controlIds: ['c3'], comment: '', closedAt: '2026-11-30' },
-    { id: 'ac3', title: 'Formaliser la politique de gestion des accès privilégiés', owner: 'CISO', due: '2026-Q4', status: 'open', auditId: '', controlIds: [], comment: 'Action legacy', closedAt: '' }
-  ];
-  return { users: users, processes: processes, risks: risks, plan: plan, actions: actions, auditData: { a1: d1, a2: d2 } };
+  d2.controls = [{ id: 'c5', processId: dep, subProcess: 'Go-live', riskId: 'r4', riskDesc: 'Mise en production non maîtrisée', code: 'SAS-01', existing: true, desc: 'Go-live validé par comité de déploiement', owner: 'Head of Delivery', ctype: 'Manual', freq: 'Ad hoc' }].map(normControl);
+  d2.tests = [{ id: 't4', code: 'T1', desc: 'Revue des PV de go-live', controlIds: ['c5'], result: '' }];
+  auditData.a2 = d2;
+  return { users: users, processes: processes, risks: risks, plan: plan, actions: actions, auditData: auditData };
 }
