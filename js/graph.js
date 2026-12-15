@@ -503,25 +503,54 @@ var LIST_SCHEMAS = {
   ],
 };
 
+// ── Correspondance noms affichés / noms internes (listes AF2_* créées par import Excel : field_1, field_2…)
+var _colMaps = {};
+async function getColMap(listName) {
+  if (!/^AF2_/.test(listName)) return null;
+  if (_colMaps[listName]) return _colMaps[listName];
+  var siteId = await getSiteId();
+  var listId = await getListId(listName);
+  var cols = await graphCall('GET', '/sites/' + siteId + '/lists/' + listId + '/columns?$top=200');
+  var m = { to: {}, from: {} };
+  ((cols && cols.value) || []).forEach(function (c) {
+    if (c.name !== c.displayName && /^field_\d+$/.test(c.name)) { m.to[c.displayName] = c.name; m.from[c.name] = c.displayName; }
+  });
+  _colMaps[listName] = m;
+  return m;
+}
+function _mapKeys(obj, dict) {
+  var out = {};
+  for (var k in obj) out[dict[k] || k] = obj[k];
+  return out;
+}
+
 async function listItems(listName, filter) {
   var siteId = await getSiteId();
   var listId = await getListId(listName);
+  var m = await getColMap(listName);
   var url = '/sites/' + siteId + '/lists/' + listId + '/items?expand=fields&$top=999';
-  if (filter) url += '&$filter=' + encodeURIComponent(filter);
+  if (filter) {
+    if (m) filter = filter.replace(/fields\/([A-Za-z0-9_]+)/g, function (_, n) { return 'fields/' + (m.to[n] || n); });
+    url += '&$filter=' + encodeURIComponent(filter);
+  }
   var data = await graphCall('GET', url);
-  return (data && data.value) || [];
+  var items = (data && data.value) || [];
+  if (m) items.forEach(function (it) { if (it.fields) it.fields = _mapKeys(it.fields, m.from); });
+  return items;
 }
 
 async function createItem(listName, fields) {
   var siteId = await getSiteId();
   var listId = await getListId(listName);
-  return await graphCall('POST', '/sites/' + siteId + '/lists/' + listId + '/items', { fields: fields });
+  var m = await getColMap(listName);
+  return await graphCall('POST', '/sites/' + siteId + '/lists/' + listId + '/items', { fields: m ? _mapKeys(fields, m.to) : fields });
 }
 
 async function updateItem(listName, spItemId, fields) {
   var siteId = await getSiteId();
   var listId = await getListId(listName);
-  await graphCall('PATCH', '/sites/' + siteId + '/lists/' + listId + '/items/' + spItemId + '/fields', fields);
+  var m = await getColMap(listName);
+  await graphCall('PATCH', '/sites/' + siteId + '/lists/' + listId + '/items/' + spItemId + '/fields', m ? _mapKeys(fields, m.to) : fields);
 }
 
 async function deleteItem(listName, spItemId) {
