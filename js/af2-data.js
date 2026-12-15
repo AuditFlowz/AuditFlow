@@ -209,17 +209,22 @@ var MAP = {
 };
 
 // Ajoute les colonnes manquantes aux listes AF2_* déjà créées (évolutions de schéma)
+var AF2_COLWARN = [];
 async function ensureAF2Columns() {
   var siteId = await getSiteId();
   for (var name in AF2_SCHEMAS) {
     try {
       var listId = await getListId(name);
-      var cols = await graphCall('GET', '/sites/' + siteId + '/lists/' + listId + '/columns?$select=name');
-      var have = {};
-      (cols.value || []).forEach(function (c) { have[c.name] = 1; });
+      var cols = await graphCall('GET', '/sites/' + siteId + '/lists/' + listId + '/columns?$top=200');
+      var have = {}, byName = {};
+      (cols.value || []).forEach(function (c) { have[c.name] = 1; have[c.displayName] = 1; byName[c.displayName] = c; byName[c.name] = c; });
       for (var i = 0; i < AF2_SCHEMAS[name].length; i++) {
         var col = AF2_SCHEMAS[name][i];
         if (!have[col.name]) { console.log('[AF2] Ajout colonne', name, col.name); await graphCall('POST', '/sites/' + siteId + '/lists/' + listId + '/columns', col); }
+        else if (col.text && col.text.allowMultipleLines && byName[col.name] && byName[col.name].text && !byName[col.name].text.allowMultipleLines) {
+          console.warn('[AF2] colonne à passer en texte multiligne', name, col.name);
+          AF2_COLWARN.push(name + '.' + col.name);
+        }
       }
     } catch (e) { console.warn('[AF2] colonnes', name, e.message); }
   }
@@ -290,6 +295,7 @@ var Store = {
       await Store._spIdentify();
       await ensureAF2Columns();
       await Store._spLoad();
+      if (AF2_COLWARN.length && !Store.err) Store.err = 'Colonnes à repasser en « Plusieurs lignes de texte » dans SharePoint : ' + AF2_COLWARN.join(', ');
     } else Store._demoLoad();
   },
   _spIdentify: async function () {
