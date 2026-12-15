@@ -311,3 +311,16 @@ details summary{cursor:pointer;color:var(--ac);font-weight:600}
 .yt{border:0;background:transparent;padding:6px 16px;border-radius:7px;font:inherit;font-weight:600;cursor:pointer;color:inherit;letter-spacing:-.01em}
 .yt:hover{background:rgba(99,91,255,.08)}
 .yt.sel{background:#5b4ee8;color:#fff}
+
+/* V2.7 : écran Process & contrôles */
+.pcp{max-height:380px;overflow:auto;min-width:340px}
+.pcd{display:flex;flex-direction:column;gap:2px;padding:6px 0;border-bottom:1px solid var(--bd)}
+.pcd .mq{display:flex;align-items:center;gap:6px;padding:2px 4px}.pcd .pcdh{padding-top:0}
+.dh{font:600 11px 'DM Sans',sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);margin:1.2rem 0 .5rem}
+.pcard{padding:0;overflow:hidden;margin-bottom:.7rem}
+.pch{display:flex;align-items:center;gap:14px;padding:.8rem 1.1rem}
+.pch+.tbw{border-top:1px solid var(--bd)}
+.pcb{width:180px;flex-shrink:0}
+.pcn{padding:.8rem 1.1rem;margin:0}
+.pct td,.pct th{vertical-align:middle}
+.pcs{margin:.2rem 0 0}
