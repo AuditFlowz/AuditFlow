@@ -167,9 +167,10 @@ async function _doGetGraphToken() {
 }
 
 // ── Appel Graph API générique ────────────────────────────────
-async function graphCall(method, url, body) {
+async function graphCall(method, url, body, extraHeaders) {
   var token = await getGraphToken();
   var headers = { 'Content-Type': 'application/json' };
+  if (extraHeaders) for (var hk in extraHeaders) headers[hk] = extraHeaders[hk];
   if (token) headers['Authorization'] = 'Bearer ' + token;
   var opts = { method: method, headers: headers };
   if (body) opts.body = JSON.stringify(body);
@@ -533,7 +534,7 @@ async function listItems(listName, filter) {
     if (m) filter = filter.replace(/fields\/([A-Za-z0-9_]+)/g, function (_, n) { return 'fields/' + (m.to[n] || n); });
     url += '&$filter=' + encodeURIComponent(filter);
   }
-  var data = await graphCall('GET', url);
+  var data = await graphCall('GET', url, null, filter ? { 'Prefer': 'HonorNonIndexedQueriesWarningMayFailRandomly' } : null);
   var items = (data && data.value) || [];
   if (m) items.forEach(function (it) { if (it.fields) it.fields = _mapKeys(it.fields, m.from); });
   return items;
