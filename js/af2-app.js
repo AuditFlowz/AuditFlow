@@ -382,7 +382,7 @@ function testTable(a, d) {
   var pass = d.tests.filter(function (t) { return t.result === 'Pass'; }).length, fail = d.tests.filter(function (t) { return t.result === 'Fail'; }).length;
   var ed = canEdit();
   var h = '<div class="blk"><div class="ch"><h3>Résultats des tests</h3><div class="mini"><span class="m-pass">' + pass + ' Pass</span><span class="m-fail">' + fail + ' Fail</span><span class="m-todo">' + (d.tests.length - pass - fail) + ' à tester</span></div>' +
-    (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>';
+    (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + xlBar();
   if (!d.tests.length) return h + '<p class="empty">Aucun test. Cliquez sur « Créer un test » (il faut d\'abord des contrôles existants à l\'étape Interviews).</p></div>';
   h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Test</th><th style="width:26%">Contrôles couverts</th><th style="width:150px">Résultat</th><th style="width:7%"></th></tr></thead><tbody>';
   d.tests.forEach(function (t) {
@@ -399,7 +399,7 @@ function reportBlock(a, d) {
     return '<button type="button" class="op ' + o.c + (a.opinion === o.k ? ' sel' : '') + '" data-opinion="' + o.k + '"' + (ed ? '' : ' disabled') + '>' + o.l + '</button>';
   }).join('') + '</div></div>';
   var pending = d.controls.filter(function (c) { return controlState(a.id, c).noFinding; });
-  h += '<div class="blk"><div class="ch"><h3>Findings</h3>' + (ed ? '<button type="button" class="bs" data-act="f-new">+ Finding</button>' : '') + '</div>';
+  h += '<div class="blk"><div class="ch"><h3>Findings</h3>' + (ed ? '<button type="button" class="bs" data-act="f-new">+ Finding</button>' : '') + '</div>' + xlBar();
   if (pending.length) {
     h += '<div class="sugg"><div class="sugg-t">Contrôles défaillants sans finding</div>' + pending.map(function (c) {
       var st = controlState(a.id, c);
