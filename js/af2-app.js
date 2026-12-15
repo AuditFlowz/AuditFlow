@@ -456,7 +456,7 @@ function actTable(a, d) {
   var noActF = d.findings.filter(function (f) { return !acts.some(function (x) { return x.findingId === f.id; }); });
   var h = '<div class="blk"><div class="ch"><h3>Plans d\'action</h3><div class="row0">' +
     (canEdit() && acts.some(function (x) { return x.status === 'open'; }) ? '<button type="button" class="bs" data-act="rm-audit" data-audit="' + a.id + '">✉ Relancer les owners</button>' : '') +
-    (canEdit() ? '<button type="button" class="bp" data-act="ac-new" data-audit="' + a.id + '">+ Action</button>' : '') + '</div></div>';
+    (canEdit() ? '<button type="button" class="bp" data-act="ac-new" data-audit="' + a.id + '">+ Action</button>' : '') + '</div></div>' + xlBar();
   if (noActF.length) h += '<div class="alert">⚠ ' + noActF.length + ' finding(s) sans action : ' + noActF.map(function (f) { return '<b>' + esc(f.code) + '</b>'; }).join(', ') + '</div>';
   if (noAct.length) h += '<div class="alert">⚠ ' + noAct.length + ' contrôle(s) défaillant(s) sans action : ' + noAct.map(function (c) { return '<b>' + esc(c.code || '?') + '</b>'; }).join(', ') + '</div>';
   h += '<table class="tb"><thead><tr><th style="width:18%">Finding</th><th style="width:8%">Niveau</th><th style="width:12%">Contrôles</th><th>Action</th><th style="width:15%">Owner</th><th style="width:9%">Échéance</th><th style="width:9%">Statut</th><th style="width:5%"></th></tr></thead><tbody>';

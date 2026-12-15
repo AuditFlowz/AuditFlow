@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
-//  AuditFlow V2 — Import / export Excel des contrôles, tests (avec résultats) et findings
-//  Modèle : onglets « Contrôles », « Tests », « Findings », « Listes », « Instructions »
+//  AuditFlow V2 — Import / export Excel des contrôles, tests (avec résultats), findings et actions
+//  Modèle : onglets « Contrôles », « Tests », « Findings », « Actions », « Listes », « Instructions »
 //  L'import met à jour les éléments existants (même Control # / Test #)
 //  et ajoute les nouveaux. Rien n'est supprimé.
 // ═══════════════════════════════════════════════════════════════════
@@ -9,13 +9,14 @@ var XL_CTRL_HEAD = ['Processus', 'Sous-processus', 'Risk #', 'Risk description',
   'Control description', 'Owner', 'Type', 'Fréquence'];
 var XL_TEST_HEAD = ['Test #', 'Description du test', 'Contrôles couverts (Control # séparés par ;)', 'Résultat (Pass/Fail)'];
 var XL_FIND_HEAD = ['Finding #', 'Intitulé', 'Constat', 'Type (Design/Operating)', 'Niveau (High/Medium/Low)', 'Contrôles concernés (Control # séparés par ;)'];
+var XL_ACT_HEAD = ['Finding #', 'Action', 'Owner', 'E-mail owner', 'Échéance (YYYYQQ)', 'Statut (Ouverte/Clôturée)', 'Date de clôture', 'Commentaire'];
 var XL_RESULT = { pass: 'Pass', passed: 'Pass', reussi: 'Pass', ok: 'Pass', conforme: 'Pass', effectif: 'Pass', fail: 'Fail', failed: 'Fail', echec: 'Fail', ko: 'Fail', non_conforme: 'Fail', ineffectif: 'Fail' };
 var XL_FTYPE = { design: 'design', conception: 'design', operating: 'operating', operating_effectiveness: 'operating', fonctionnement: 'operating', efficacite: 'operating', effectiveness: 'operating' };
 var XL_LEVEL = { high: 'high', haut: 'high', eleve: 'high', elevee: 'high', critique: 'high', medium: 'medium', moyen: 'medium', moyenne: 'medium', low: 'low', faible: 'low', bas: 'low' };
 
 function xlBar() {
   if (!canEdit()) return '';
-  return '<div class="xlbar"><span class="xl-ic">X</span><span class="grow sm">Beaucoup de données ? Remplissez le modèle Excel (contrôles, tests avec résultat Pass/Fail, findings) puis importez-le. Ce qui est déjà saisi est inclus dans le modèle.</span>' +
+  return '<div class="xlbar"><span class="xl-ic">X</span><span class="grow sm">Beaucoup de données ? Remplissez le modèle Excel (contrôles, tests avec résultat Pass/Fail, findings, actions) puis importez-le. Ce qui est déjà saisi est inclus dans le modèle.</span>' +
     '<button type="button" class="bs sm" data-act="xl-template">⤓ Télécharger le modèle</button>' +
     '<label class="bs sm file">⤒ Importer le fichier<input type="file" accept=".xlsx,.xls" data-xlimport hidden></label></div>';
 }
@@ -38,6 +39,10 @@ function xlTemplate(a, d) {
   activeProcs().forEach(function (p) { if (procs.indexOf(p.name) < 0) procs.push(p.name); });
   var risks = sortedRisks().map(function (r) { return [r.ref || r.title, r.title]; });
   var n = Math.max(procs.length, risks.length, AF2.CTYPES.length, AF2.FREQS.length, 3);
+  var findCode = {}; d.findings.forEach(function (f) { findCode[f.id] = f.code; });
+  var actRows = [XL_ACT_HEAD].concat(S.actions.filter(function (x) { return x.auditId === a.id && findCode[x.findingId]; }).map(function (x) {
+    return [findCode[x.findingId], x.title, x.owner, x.ownerEmail, normDue(x.due), x.status === 'closed' ? 'Clôturée' : 'Ouverte', x.closedAt || '', x.comment || ''];
+  }));
   var lists = [['Processus', '', 'Risk #', 'Risque URD', '', 'Existant', '', 'Type', '', 'Fréquence', '', 'Résultat test', '', 'Type finding', '', 'Niveau finding']];
   for (var i = 0; i < n; i++) {
     lists.push([procs[i] || '', '', risks[i] ? risks[i][0] : '', risks[i] ? risks[i][1] : '', '', ['Oui', 'Non'][i] || '', '', AF2.CTYPES[i] || '', '', AF2.FREQS[i] || '', '', ['Pass', 'Fail'][i] || '', '', ['Design', 'Operating'][i] || '', '', ['High', 'Medium', 'Low'][i] || '']);
@@ -57,7 +62,11 @@ function xlTemplate(a, d) {
     [''],
     ['À l\'import : un Control #, Test # ou Finding # déjà présent dans l\'outil est mis à jour, sinon il est ajouté.'],
     ['Rien n\'est supprimé : pour retirer un élément, utilisez la croix dans l\'outil.'],
-    ['Les plans d\'action ne font pas partie de ce modèle : ils se saisissent dans l\'onglet Plans d\'action.']
+    ['Onglet « Actions » : une ligne par action, rattachée à un Finding # (de l\'onglet « Findings » ou déjà présent dans l\'outil).'],
+    ['  • Finding # et Action sont obligatoires. Échéance au format 2026Q2 (ou une date). Statut : Ouverte (par défaut) ou Clôturée.'],
+    ['  • La date de clôture (AAAA-MM-JJ) est indispensable pour une action clôturée : elle sert au calcul de la maîtrise à date.'],
+    ['  • L\'e-mail de l\'owner permet les relances ; sans e-mail l\'action est importée mais ne peut pas être relancée.'],
+    ['  • Une action est mise à jour si une action de même texte existe déjà pour ce finding, sinon elle est ajoutée.']
   ];
   var wb = XLSX.utils.book_new();
   var add = function (rows, name, widths) {
@@ -69,6 +78,7 @@ function xlTemplate(a, d) {
   add(ctrlRows, 'Contrôles', [26, 20, 10, 34, 12, 12, 48, 20, 14, 13]);
   add(testRows, 'Tests', [10, 60, 40, 16]);
   add(findRows, 'Findings', [11, 40, 60, 22, 22, 40]);
+  add(actRows, 'Actions', [11, 70, 16, 28, 16, 18, 16, 50]);
   add(lists, 'Listes', [34, 2, 10, 40, 2, 10, 2, 14, 2, 14, 2, 14, 2, 14, 2, 14]);
   add(help, 'Instructions', [110]);
   XLSX.writeFile(wb, 'AuditFlow_Controles_' + slug(a.title) + '.xlsx');
@@ -79,11 +89,11 @@ async function xlRead(file) {
   var wb = XLSX.read(buf, { type: 'array' });
   var find = function (prefixes) {
     var n = wb.SheetNames.find(function (x) { var k = slug(x); return prefixes.some(function (p) { return k.indexOf(p) === 0; }); });
-    return n ? XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '', raw: false }) : null;
+    return n ? XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '', raw: false, dateNF: 'yyyy-mm-dd' }) : null;
   };
   var ctrls = find(['controle', 'control']);
   if (!ctrls && wb.SheetNames.length) ctrls = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: false });
-  return { ctrls: ctrls || [], tests: find(['test']) || [], finds: find(['finding', 'constat']) || [] };
+  return { ctrls: ctrls || [], tests: find(['test']) || [], finds: find(['finding', 'constat']) || [], acts: find(['action']) || [] };
 }
 
 function xlNorm(row) { var o = {}; Object.keys(row).forEach(function (k) { o[slug(k)] = String(row[k] == null ? '' : row[k]).trim(); }); return o; }
@@ -99,9 +109,9 @@ var XL_FREQ = { daily: 'Daily', quotidien: 'Daily', quotidienne: 'Daily', journa
 var XL_TYPE = { it: 'IT', automatique: 'IT', automated: 'IT', automatic: 'IT', applicatif: 'IT', it_dependent: 'IT Dependent', itdependent: 'IT Dependent',
   it_dependant: 'IT Dependent', semi_automatique: 'IT Dependent', manual: 'Manual', manuel: 'Manual', manuelle: 'Manual' };
 
-function xlPrepare(a, d, ctrlRows, testRows, findRows) {
-  findRows = findRows || [];
-  var res = { ctrls: [], tests: [], finds: [], errors: [], warnings: [], newC: 0, updC: 0, newT: 0, updT: 0, newF: 0, updF: 0, nRes: 0 };
+function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
+  findRows = findRows || []; actRows = actRows || [];
+  var res = { ctrls: [], tests: [], finds: [], acts: [], newA: 0, updA: 0, errors: [], warnings: [], newC: 0, updC: 0, newT: 0, updT: 0, newF: 0, updF: 0, nRes: 0 };
   var procBySlug = {}; activeProcs().forEach(function (p) { procBySlug[slug(p.name)] = p; });
   var riskFind = function (v) {
     if (!v) return null;
@@ -192,6 +202,40 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows) {
     if (id) res.updF++; else { id = uid('f'); res.newF++; }
     res.finds.push({ id: id, data: { code: code, title: title, desc: desc, type: type, level: level, controlIds: ids } });
   });
+  var findByCode = {}; d.findings.forEach(function (f) { findByCode[f.code.trim().toLowerCase()] = f.id; });
+  res.finds.forEach(function (f) { findByCode[f.data.code.trim().toLowerCase()] = f.id; });
+  var seenA = {}, noMail = 0;
+  actRows.forEach(function (raw, i) {
+    var o = xlNorm(raw), line = 'Actions, ligne ' + (i + 2);
+    var fc = xlGet(o, ['finding', 'finding_ref'], 'finding'), text = xlGet(o, ['action', 'action_text', 'description']), owner = xlGet(o, ['owner', 'responsable']);
+    var mail = xlGet(o, ['e_mail_owner', 'email_owner', 'email', 'e_mail', 'mail'], 'e_mail') || xlGet(o, [], 'email');
+    var due = xlGet(o, ['echeance', 'due'], 'echeance'), stv = xlGet(o, ['statut', 'status'], 'statut'), cl = xlGet(o, ['date_de_cloture', 'closed_at'], 'date_de'), com = xlGet(o, ['commentaire', 'comment']);
+    if (!fc && !text && !owner && !due) return;
+    var errs = [];
+    if (!text) errs.push('action manquante');
+    var fid = fc ? findByCode[fc.toLowerCase()] : '';
+    if (!fc) errs.push('Finding # manquant'); else if (!fid) errs.push('Finding # inconnu « ' + fc + ' »');
+    var key = (fid || fc) + '|' + text.toLowerCase();
+    if (text && seenA[key]) errs.push('action en double dans le fichier');
+    if (errs.length) { res.errors.push(line + ' : ' + errs.join(', ')); return; }
+    seenA[key] = 1;
+    var nd = due ? normDue(due) : '';
+    if (due && !dueDate(nd)) { res.warnings.push(line + ' : échéance « ' + due + ' » non reconnue (laissée vide ; format attendu 2026Q2)'); nd = ''; }
+    var sk = slug(stv), status = !sk ? 'open' : /^(cloturee?|closed|clos|close|terminee?|fait|done)$/.test(sk) ? 'closed' : /^(ouverte?|open|en_cours|a_faire)$/.test(sk) ? 'open' : null;
+    if (status === null) { res.warnings.push(line + ' : statut « ' + stv + ' » non reconnu (Ouverte par défaut)'); status = 'open'; }
+    var closedAt = '';
+    if (status === 'closed') {
+      var m1 = cl.match(/^(\d{4})-(\d{2})-(\d{2})/), m2 = cl.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      closedAt = m1 ? m1[1] + '-' + m1[2] + '-' + m1[3] : m2 ? m2[3] + '-' + ('0' + m2[2]).slice(-2) + '-' + ('0' + m2[1]).slice(-2) : '';
+      if (!closedAt) res.warnings.push(line + ' : action clôturée sans date de clôture valide (la maîtrise à date ne pourra pas être calculée)');
+    }
+    if (mail && !isEmail(mail)) { res.warnings.push(line + ' : e-mail « ' + mail + ' » invalide (ignoré)'); mail = ''; }
+    if (!mail) noMail++;
+    var ex = S.actions.find(function (x) { return x.auditId === a.id && x.findingId === fid && (x.title || '').trim().toLowerCase() === text.toLowerCase(); });
+    if (ex) res.updA++; else res.newA++;
+    res.acts.push({ id: ex ? ex.id : uid('ac'), data: { title: text, owner: owner, ownerEmail: mail, due: nd, status: status, closedAt: closedAt, auditId: a.id, findingId: fid, comment: com } });
+  });
+  if (noMail) res.warnings.push(noMail + ' action(s) sans e-mail owner : importées, mais aucune relance ne pourra être envoyée');
   // Contrôles testés en Fail sans finding
   var finalTests = {};
   d.tests.forEach(function (t) { finalTests[t.id] = { controlIds: t.controlIds, result: t.result }; });
@@ -232,20 +276,24 @@ function xlApply(d, res) {
 }
 
 function xlPreview(a, d, res, fileName) {
-  var ok = res.ctrls.length + res.tests.length + res.finds.length;
+  var ok = res.ctrls.length + res.tests.length + res.finds.length + res.acts.length;
   var list = function (arr, cls, title) {
     if (!arr.length) return '';
     return '<div class="xl-' + cls + '"><div class="xl-t">' + title + ' (' + arr.length + ')</div><ul>' + arr.slice(0, 50).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') +
       (arr.length > 50 ? '<li>… et ' + (arr.length - 50) + ' autre(s)</li>' : '') + '</ul></div>';
   };
   var body = '<p class="sm muted">Fichier : <b>' + esc(fileName) + '</b></p>' +
-    '<div class="kpis xl-k">' + kpi(res.newC, 'Contrôles ajoutés', 'done') + kpi(res.updC, 'Contrôles mis à jour', 'wip') + kpi(res.newT, 'Tests ajoutés', 'done') + kpi(res.updT, 'Tests mis à jour', 'wip') + kpi(res.nRes, 'Résultats Pass/Fail', 'done') + kpi(res.newF, 'Findings ajoutés', 'done') + kpi(res.updF, 'Findings mis à jour', 'wip') + '</div>' +
+    '<div class="kpis xl-k">' + kpi(res.newC, 'Contrôles ajoutés', 'done') + kpi(res.updC, 'Contrôles mis à jour', 'wip') + kpi(res.newT, 'Tests ajoutés', 'done') + kpi(res.updT, 'Tests mis à jour', 'wip') + kpi(res.nRes, 'Résultats Pass/Fail', 'done') + kpi(res.newF, 'Findings ajoutés', 'done') + kpi(res.updF, 'Findings mis à jour', 'wip') + kpi(res.newA, 'Actions ajoutées', 'done') + kpi(res.updA, 'Actions mises à jour', 'wip') + '</div>' +
     list(res.errors, 'err', 'Lignes ignorées') + list(res.warnings, 'warn', 'Points d\'attention') +
     (ok ? '<p class="sm">Les lignes valides seront importées. Les contrôles et tests absents du fichier sont conservés.</p>' : '<p class="sm"><b>Aucune ligne valide à importer.</b> Corrigez le fichier puis réimportez-le.</p>');
   modal('Import Excel — vérification', body, async function () {
     if (!ok) return true;
     xlApply(d, res);
     await Store.saveAudit(a.id);
+    for (var k = 0; k < res.acts.length; k++) {
+      var x = res.acts[k], cur = S.actions.find(function (y) { return y.id === x.id; });
+      await Store.save('actions', Object.assign({ id: x.id, level: '', controlIds: [], reminders: [], v1Id: '', comment: '' }, cur || {}, x.data));
+    }
     toast(ok + ' ligne(s) importée(s)');
     render();
   });
@@ -255,6 +303,6 @@ function xlPreview(a, d, res, fileName) {
 async function xlImport(a, d, file) {
   if (!xlReady()) return;
   var rows = await xlRead(file);
-  if (!rows.ctrls.length && !rows.tests.length && !rows.finds.length) { toast('Fichier vide ou onglets « Contrôles » / « Tests » / « Findings » introuvables'); return; }
-  xlPreview(a, d, xlPrepare(a, d, rows.ctrls, rows.tests, rows.finds), file.name);
+  if (!rows.ctrls.length && !rows.tests.length && !rows.finds.length && !rows.acts.length) { toast('Fichier vide ou onglets « Contrôles » / « Tests » / « Findings » / « Actions » introuvables'); return; }
+  xlPreview(a, d, xlPrepare(a, d, rows.ctrls, rows.tests, rows.finds, rows.acts), file.name);
 }
