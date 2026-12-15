@@ -171,13 +171,14 @@ function vDashboard() {
 var MONTHS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
 function vPlan() {
   var all = S.plan.slice();
-  if (!UI.planYear) { var cy = +today().slice(0, 4); UI.planYear = all.some(function (a) { return +a.year === cy; }) ? cy : (all.length ? Math.max.apply(null, all.map(function (a) { return +a.year; })) : cy); }
-  var Y = UI.planYear;
+  var cy = +today().slice(0, 4), YEARS = [cy - 1, cy, cy + 1];
+  if (YEARS.indexOf(UI.planYear) < 0) UI.planYear = cy;
+  var Y = UI.planYear, outside = all.filter(function (a) { return YEARS.indexOf(+a.year) < 0; }).length;
   var list = all.filter(function (a) { return +a.year === Y; }).sort(function (a, b) { return (a.period || 'Q0').localeCompare(b.period || 'Q0') || a.title.localeCompare(b.title); });
   var h = pageHead('Plan d\'audit', 'Planning des missions par trimestre', canEdit() ? '<button type="button" class="bp" data-act="plan-new">+ Nouvelle mission</button>' : '');
   var nb = list.filter(function (a) { return a.type !== 'Other'; }).length;
-  h += '<div class="tlbar"><div class="yn"><button type="button" class="bs" data-act="plan-year" data-d="-1" aria-label="Année précédente">‹</button><b>' + Y + '</b><button type="button" class="bs" data-act="plan-year" data-d="1" aria-label="Année suivante">›</button></div>' +
-    '<span class="muted sm">' + list.length + ' mission(s) · ' + nb + ' avec workflow</span><span class="grow"></span>' +
+  h += '<div class="tlbar"><div class="ytabs" role="tablist">' + YEARS.map(function (y) { return '<button type="button" role="tab" class="yt' + (y === Y ? ' sel' : '') + '" data-act="plan-year" data-y="' + y + '">' + y + '</button>'; }).join('') + '</div>' +
+    '<span class="muted sm">' + list.length + ' mission(s) · ' + nb + ' avec workflow' + (outside ? ' · ' + outside + ' hors ' + YEARS[0] + '–' + YEARS[2] : '') + '</span><span class="grow"></span>' +
     '<span class="tlg"><i class="lg-todo"></i>Non démarré</span><span class="tlg"><i class="lg-wip"></i>En cours</span><span class="tlg"><i class="lg-done"></i>Fait</span><span class="tlg"><i class="lg-now"></i>Aujourd\'hui</span></div>';
   h += '<div class="card tlc"><div class="tlw"><div class="tl">';
   h += '<div class="tl-row hd"><div class="tl-name">Mission</div>' + [1, 2, 3, 4].map(function (q) { return '<div class="tl-q">Q' + q + ' ' + Y + '</div>'; }).join('') + '</div>';
@@ -285,7 +286,8 @@ function itwTable(a, d) {
   d.controls.forEach(function (c) { if (groups.indexOf(c.processId) < 0) groups.push(c.processId); });
   var nDesign = d.controls.filter(function (c) { return !c.existing; }).length;
   var h = '<div class="blk"><div class="ch"><h3>Contrôles identifiés</h3><div class="mini"><span class="m-todo">' + d.controls.length + ' contrôle(s)</span>' +
-    (nDesign ? '<span class="m-red">' + nDesign + ' à mettre en place</span>' : '') + '</div></div>' + xlBar();
+    (nDesign ? '<span class="m-red">' + nDesign + ' à mettre en place</span>' : '') + '</div>' + (ed ? '<button type="button" class="bp" data-act="c-new">+ Ajouter un contrôle</button>' : '') + '</div>' + xlBar();
+  if (ed && !activeProcs().length) h += '<div class="alert">Aucun process dans le référentiel : allez dans Paramètres et cliquez sur « Charger le référentiel », puis revenez ici.</div>';
   var riskOpts = sortedRisks().map(function (r) { return { v: r.id, l: (r.ref ? r.ref + ' – ' : '') + r.title }; });
   if (!riskOpts.length) h += '<div class="alert">Aucun risque URD défini : saisissez-les dans Environnement de risque pour pouvoir renseigner le Risk #.</div>';
   if (!groups.length) h += '<p class="empty">Aucun process sur cette mission. Ajoutez un process ci-dessous.</p>';
@@ -378,13 +380,15 @@ function testForm(a, d, t) {
 }
 function testTable(a, d) {
   var pass = d.tests.filter(function (t) { return t.result === 'Pass'; }).length, fail = d.tests.filter(function (t) { return t.result === 'Fail'; }).length;
-  var h = '<div class="blk"><div class="ch"><h3>Résultats des tests</h3><div class="mini"><span class="m-pass">' + pass + ' Pass</span><span class="m-fail">' + fail + ' Fail</span><span class="m-todo">' + (d.tests.length - pass - fail) + ' à tester</span></div></div>';
-  if (!d.tests.length) return h + '<p class="empty">Définissez d\'abord les tests à l\'étape Work Program.</p></div>';
-  h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Test</th><th style="width:26%">Contrôles couverts</th><th style="width:150px">Résultat</th></tr></thead><tbody>';
+  var ed = canEdit();
+  var h = '<div class="blk"><div class="ch"><h3>Résultats des tests</h3><div class="mini"><span class="m-pass">' + pass + ' Pass</span><span class="m-fail">' + fail + ' Fail</span><span class="m-todo">' + (d.tests.length - pass - fail) + ' à tester</span></div>' +
+    (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>';
+  if (!d.tests.length) return h + '<p class="empty">Aucun test. Cliquez sur « Créer un test » (il faut d\'abord des contrôles existants à l\'étape Interviews).</p></div>';
+  h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Test</th><th style="width:26%">Contrôles couverts</th><th style="width:150px">Résultat</th><th style="width:7%"></th></tr></thead><tbody>';
   d.tests.forEach(function (t) {
     h += '<tr><td class="tt">' + esc(t.code) + '</td><td class="sm">' + esc(t.desc) + '</td><td><div class="chips">' + ctrlChips(d, t.controlIds, a.id) + '</div></td><td><div class="pf">' +
       ['Pass', 'Fail'].map(function (v) { return '<button type="button" class="pf-' + v + (t.result === v ? ' sel' : '') + '" data-result="' + v + '" data-id="' + t.id + '"' + (canEdit() ? '' : ' disabled') + '>' + v + '</button>'; }).join('') +
-      '</div></td></tr>';
+      '</div></td><td class="r nowrap">' + (ed ? '<button type="button" class="ic" title="Modifier" data-act="t-edit" data-id="' + t.id + '">✎</button><button type="button" class="ic dg" title="Supprimer" data-act="t-del" data-id="' + t.id + '">✕</button>' : '') + '</td></tr>';
   });
   return h + '</tbody></table></div>';
 }
@@ -951,7 +955,7 @@ document.addEventListener('click', function (e) {
   var act = t.dataset.act, id = t.dataset.id;
   var openIds = function (list) { return list.filter(function (x) { return x.status === 'open'; }).map(function (x) { return x.id; }); };
   var H = {
-    'plan-year': function () { UI.planYear = (UI.planYear || +today().slice(0, 4)) + (+t.dataset.d); render(); },
+    'plan-year': function () { UI.planYear = +t.dataset.y; render(); },
     'due-toggle': function () { UI.afdOpen = !UI.afdOpen; render(); },
     'due-clear': function () { UI.af.due = []; render(); },
     'diag-go': function () { go('settings'); },
@@ -975,6 +979,18 @@ document.addEventListener('click', function (e) {
       var pid = t.dataset.p, n = d.controls.filter(function (c) { return c.processId === pid; }).length + 1;
       var pre = (procName(pid).replace(/[^A-Za-z]/g, '').slice(0, 3) || 'CTL').toUpperCase();
       d.controls.push(normControl({ processId: pid, code: pre + '-' + String(n).padStart(2, '0') })); render(); saveAuditSoon();
+    },
+    'c-new': function () {
+      var procs = activeProcs();
+      if (!procs.length) { toast('Aucun process : chargez le référentiel dans Paramètres'); return; }
+      var def = (a.processIds && a.processIds[0]) || procs[0].id;
+      modal('Ajouter un contrôle', '<form id="fm" class="fm"><label class="full">Process<select id="fm-proc">' + procsByDomain(procs).map(function (g) {
+        return '<optgroup label="' + esc(g.domain) + '">' + g.procs.map(function (p) { return '<option value="' + p.id + '"' + (p.id === def ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</optgroup>'; }).join('') + '</select></label></form>',
+        async function () {
+          var pid = $('fm-proc').value, n = d.controls.filter(function (c) { return c.processId === pid; }).length + 1;
+          var pre = (procName(pid).replace(/[^A-Za-z]/g, '').slice(0, 3) || 'CTL').toUpperCase();
+          d.controls.push(normControl({ processId: pid, code: pre + '-' + String(n).padStart(2, '0') })); render(); saveAuditSoon();
+        });
     },
     'c-del': function () {
       var c = d.controls[+t.dataset.c];
