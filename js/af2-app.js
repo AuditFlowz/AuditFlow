@@ -310,6 +310,12 @@ function vAudit() {
   return h;
 }
 
+function buCodeSel(i, c, ed) {
+  var known = S.buRepo.some(function (r) { return r.code === c.code; });
+  return '<select data-e="c" data-c="' + i + '" data-k="code" data-bulink="1" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="Control #">' +
+    (known ? '' : '<option value="' + esc(c.code || '') + '" selected>' + esc(c.code || '\u2014') + ' (hors programme)</option>') +
+    S.buRepo.map(function (r) { return '<option value="' + esc(r.code) + '"' + (r.code === c.code ? ' selected' : '') + '>' + esc(r.code) + ' \u2013 ' + esc(r.process) + '</option>'; }).join('') + '</select>';
+}
 function itwTable(a, d) {
   var ed = canEdit(), bu = a.type === 'BU';   // audit de BU : pas de risque, owner, type ni fréquence
   var groups = (a.processIds || []).slice();
@@ -331,7 +337,7 @@ function itwTable(a, d) {
         var c = x.c, i = x.i;
         h += '<tr class="' + (c.existing ? '' : 'design') + '"><td>' + cin(i, 'subProcess', c.subProcess, ed) + '</td>' +
           (bu ? '' : '<td><select data-e="c" data-c="' + i + '" data-k="riskId"' + (ed ? '' : ' disabled') + ' aria-label="Risk #">' + opts(riskOpts, c.riskId, '—') + '</select></td>' +
-          '<td>' + cin(i, 'riskDesc', c.riskDesc, ed, true) + '</td>') + '<td>' + cin(i, 'code', c.code, ed) + '</td>' +
+          '<td>' + cin(i, 'riskDesc', c.riskDesc, ed, true) + '</td>') + '<td>' + (bu ? buCodeSel(i, c, ed) : cin(i, 'code', c.code, ed)) + '</td>' +
           '<td><select data-e="c" data-c="' + i + '" data-k="existing" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="Existant">' + opts([{ v: '1', l: 'Oui' }, { v: '0', l: 'Non' }], c.existing ? '1' : '0') + '</select>' +
           (c.existing ? '' : '<div class="di-tag">À mettre en place</div>') + '</td>' +
           '<td>' + cin(i, 'desc', c.desc, ed, true) + '</td>' + (bu ? '' : '<td>' + cin(i, 'owner', c.owner, ed) + '</td>' +
@@ -1093,6 +1099,7 @@ document.addEventListener('click', function (e) {
     'fc-addall': function () { fcAddMissing(); }, 'fc-xls': function () { fcExport(); },
     'bu-tab': function () { BU_UI.tab = t.dataset.k; render(); },
     'bu-new': function () { buForm(null); },
+    'bu-orph': function () { buOrphForm(); },
     'bu-edit': function () { buForm(S.buRepo.find(function (x) { return x.id === id; })); },
     'bu-pick': function () { document.querySelectorAll('#fm input[name=rc]').forEach(function (x) { x.checked = t.dataset.k === 'all' || (t.dataset.k === 'key' && x.dataset.key === '1'); }); },
     'bu-mode': function () { BU_UI.final = t.dataset.k === 'final'; render(); },
@@ -1214,6 +1221,7 @@ document.addEventListener('click', function (e) {
 
 function setCtrlField(t) {
   var d = Store.getAudit(UI.auditId), c = d.controls[+t.dataset.c];
+  if (t.dataset.bulink) { var rr0 = S.buRepo.find(function (x) { return x.code === t.value; }); if (rr0) buLink(c, rr0); saveAuditSoon(); return; }
   c[t.dataset.k] = t.dataset.k === 'existing' ? t.value === '1' : t.value;
   saveAuditSoon();
 }
