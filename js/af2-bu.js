@@ -1,7 +1,7 @@
-// ═══ BU Controls : programme commun des audits de BU (référentiel BU × BU auditées) ═══
-// Vision indépendante de la vision Groupe : les audits de type BU n'alimentent ni la matrice des risques
-// ni « Process & contrôles » (groupControls ne retient que les audits Process).
-// Un contrôle d'audit BU est rattaché au référentiel par son code (Control ID, ex. PR-02).
+// \u2550\u2550\u2550 BU Controls : programme commun des audits de BU (r\u00e9f\u00e9rentiel BU \u00d7 BU audit\u00e9es) \u2550\u2550\u2550
+// Vision ind\u00e9pendante de la vision Groupe : les audits de type BU n'alimentent ni la matrice des risques
+// ni \u00ab Process & contr\u00f4les \u00bb (groupControls ne retient que les audits Process).
+// Un contr\u00f4le d'audit BU est rattach\u00e9 au r\u00e9f\u00e9rentiel par son code (Control ID, ex. PR-02).
 var BU_UI = { tab: 'matrix', years: [], latest: true, wip: false, final: false, dom: '', keyOnly: false, sel: null };
 var BU_RANK = { red: 3, orange: 2, todo: 1, green: 0 };
 
@@ -18,7 +18,7 @@ function buCompute() {
     if (BU_UI.years.length && BU_UI.years.indexOf(String(a.year)) < 0) return;
     if (!BU_UI.wip && !auditClosed(a)) return;
     var d = S.auditData[a.id]; if (!d) return;
-    var bu = (a.bu || a.title || '—').trim();
+    var bu = (a.bu || a.title || '\u2014').trim();
     d.controls.forEach(function (c) {
       if (!repo[c.code]) { orphans++; return; }
       items.push({ bu: bu, audit: a, control: c, st: controlState(a.id, c) });
@@ -39,26 +39,26 @@ function buCompute() {
   out.bus.sort(function (a, b) { return a.localeCompare(b); });
   return out;
 }
-var BU_CELL = { green: ['✓', 'Pass'], orange: ['✗', 'Fail'], red: ['⚠', 'Non en place'], todo: ['…', 'À tester'] };
-function buPct(a, n) { return n ? Math.round(100 * a / n) + '%' : '—'; }
+var BU_CELL = { green: ['\u2713', 'Pass'], orange: ['\u2717', 'Fail'], red: ['\u26a0', 'Non en place'], todo: ['\u2026', '\u00c0 tester'] };
+function buPct(a, n) { return n ? Math.round(100 * a / n) + '%' : '\u2014'; }
 function buBad(s) { return s === 'red' || s === 'orange'; }
 
 function vBU() {
   var ed = canEdit(), repo = S.buRepo || [];
-  var h = pageHead('BU Controls', 'Programme commun des audits de BU : contrôles clés à couvrir et résultats par BU. Vision indépendante : n\'alimente pas la matrice des risques Groupe.',
-    (ed ? '<label class="bs file">⤒ Importer le référentiel BU<input type="file" accept=".xlsx,.xls" data-buimport hidden></label>' : ''));
+  var h = pageHead('BU Controls', 'Programme commun des audits de BU : contr\u00f4les cl\u00e9s \u00e0 couvrir et r\u00e9sultats par BU. Vision ind\u00e9pendante : n\'alimente pas la matrice des risques Groupe.',
+    (ed ? '<label class="bs file">\u2912 Importer le r\u00e9f\u00e9rentiel BU<input type="file" accept=".xlsx,.xls" data-buimport hidden></label>' : ''));
   h += '<div class="tabs"><button type="button" class="tab' + (BU_UI.tab === 'matrix' ? ' sel' : '') + '" data-act="bu-tab" data-k="matrix">Couverture par BU</button>' +
-    '<button type="button" class="tab' + (BU_UI.tab === 'repo' ? ' sel' : '') + '" data-act="bu-tab" data-k="repo">Référentiel (' + repo.length + ')</button></div>';
-  if (!repo.length) return h + '<div class="card"><p class="empty">Le référentiel BU est vide. Importez le fichier « Control Repository » (colonnes : Control ID, Domain, Process, Control Name, Control Objective, Classification Key / Non-key).</p></div>';
+    '<button type="button" class="tab' + (BU_UI.tab === 'repo' ? ' sel' : '') + '" data-act="bu-tab" data-k="repo">R\u00e9f\u00e9rentiel (' + repo.length + ')</button></div>';
+  if (!repo.length) return h + '<div class="card"><p class="empty">Le r\u00e9f\u00e9rentiel BU est vide. Importez le fichier \u00ab Control Repository \u00bb (colonnes : Control ID, Domain, Process, Control Name, Control Objective, Classification Key / Non-key).</p></div>';
   return h + (BU_UI.tab === 'repo' ? vBURepo() : vBUMatrix());
 }
 
 function vBURepo() {
   var ed = canEdit(), nk = S.buRepo.filter(function (r) { return r.key; }).length;
-  var h = '<div class="card"><div class="ch"><h2>Référentiel des contrôles BU</h2><span class="muted sm">' + S.buRepo.length + ' contrôles · ' + nk + ' clés · ' + (S.buRepo.length - nk) + ' non clés</span></div><div class="tbw"><table class="tb"><thead><tr><th style="width:8%">ID</th><th style="width:18%">Domaine</th><th style="width:18%">Process</th><th>Objectif de contrôle</th><th style="width:12%">Classification</th></tr></thead><tbody>';
+  var h = '<div class="card"><div class="ch"><h2>R\u00e9f\u00e9rentiel des contr\u00f4les BU</h2><span class="muted sm">' + S.buRepo.length + ' contr\u00f4les \u00b7 ' + nk + ' cl\u00e9s \u00b7 ' + (S.buRepo.length - nk) + ' non cl\u00e9s</span></div><div class="tbw"><table class="tb"><thead><tr><th style="width:8%">ID</th><th style="width:18%">Domaine</th><th style="width:18%">Process</th><th>Objectif de contr\u00f4le</th><th style="width:12%">Classification</th></tr></thead><tbody>';
   S.buRepo.forEach(function (r) {
     h += '<tr><td><span class="code">' + esc(r.code) + '</span></td><td class="sm">' + esc(r.domain) + '</td><td class="sm">' + esc(r.process) + '</td><td class="sm">' + esc(r.objective) + '</td><td>' +
-      (ed ? '<select data-burk="' + esc(r.id) + '"><option value="1"' + (r.key ? ' selected' : '') + '>Clé</option><option value="0"' + (r.key ? '' : ' selected') + '>Non clé</option></select>' : (r.key ? '<span class="bu-key">Clé</span>' : 'Non clé')) + '</td></tr>';
+      (ed ? '<select data-burk="' + esc(r.id) + '"><option value="1"' + (r.key ? ' selected' : '') + '>Cl\u00e9</option><option value="0"' + (r.key ? '' : ' selected') + '>Non cl\u00e9</option></select>' : (r.key ? '<span class="bu-key">Cl\u00e9</span>' : 'Non cl\u00e9')) + '</td></tr>';
   });
   return h + '</tbody></table></div></div>';
 }
@@ -66,14 +66,14 @@ function vBURepo() {
 function vBUMatrix() {
   var D = buCompute(), years = buYears();
   var doms = buDomains();
-  var h = '<div class="card flt bu-f"><div class="ms"><span class="flab-t">Années</span><div class="bu-yrs">' + (years.length ? years.map(function (y) {
+  var h = '<div class="card flt bu-f"><div class="ms"><span class="flab-t">Ann\u00e9es</span><div class="bu-yrs">' + (years.length ? years.map(function (y) {
       return '<label class="bchip"><input type="checkbox" data-bu="year" value="' + y + '"' + (BU_UI.years.indexOf(y) >= 0 ? ' checked' : '') + '> ' + y + '</label>'; }).join('') : '<span class="muted sm">aucun audit BU</span>') + '</div></div>' +
-    '<div class="segs" role="group" aria-label="Niveau de maîtrise"><button type="button" class="seg' + (!BU_UI.final ? ' sel' : '') + '" data-act="bu-mode" data-k="initial">Maîtrise initiale</button><button type="button" class="seg' + (BU_UI.final ? ' sel' : '') + '" data-act="bu-mode" data-k="final">Maîtrise à date</button></div>' +
+    '<div class="segs" role="group" aria-label="Niveau de ma\u00eetrise"><button type="button" class="seg' + (!BU_UI.final ? ' sel' : '') + '" data-act="bu-mode" data-k="initial">Ma\u00eetrise initiale</button><button type="button" class="seg' + (BU_UI.final ? ' sel' : '') + '" data-act="bu-mode" data-k="final">Ma\u00eetrise \u00e0 date</button></div>' +
     '<label>Domaine<select data-bu="dom">' + opts(doms, BU_UI.dom, 'Tous') + '</select></label>' +
-    '<label class="inl"><input type="checkbox" data-bu="key"' + (BU_UI.keyOnly ? ' checked' : '') + '> Contrôles clés uniquement</label>' +
+    '<label class="inl"><input type="checkbox" data-bu="key"' + (BU_UI.keyOnly ? ' checked' : '') + '> Contr\u00f4les cl\u00e9s uniquement</label>' +
     '<label class="inl"><input type="checkbox" data-bu="latest"' + (BU_UI.latest ? ' checked' : '') + '> Dernier audit par BU</label>' +
     '<label class="inl"><input type="checkbox" data-bu="wip"' + (BU_UI.wip ? ' checked' : '') + '> Inclure les audits en cours</label></div>';
-  if (!D.bus.length) return h + '<div class="card"><p class="empty">Aucun audit BU pour ce filtre. Créez un audit de type « BU » dans le plan d\'audit, puis ajoutez ses contrôles depuis le programme commun (étape Interviews / Work Program). Les audits en cours ne sont affichés que si la case est cochée.</p></div>';
+  if (!D.bus.length) return h + '<div class="card"><p class="empty">Aucun audit BU pour ce filtre. Cr\u00e9ez un audit de type \u00ab BU \u00bb dans le plan d\'audit, puis ajoutez ses contr\u00f4les depuis le programme commun (\u00e9tape Interviews / Work Program). Les audits en cours ne sont affich\u00e9s que si la case est coch\u00e9e.</p></div>';
   var rows = S.buRepo.filter(function (r) { return (!BU_UI.dom || r.domain === BU_UI.dom) && (!BU_UI.keyOnly || r.key); });
   var keys = S.buRepo.filter(function (r) { return r.key && (!BU_UI.dom || r.domain === BU_UI.dom); });
   var per = {}; D.bus.forEach(function (b) { per[b] = { kc: 0, kb: 0, ac: 0, ab: 0, ac_n: 0 }; });
@@ -81,38 +81,38 @@ function vBUMatrix() {
   rows.forEach(function (r) {
     var row = D.cell[r.code] || {}, cov = 0, bad = 0, assessed = 0, names = [];
     if (r.domain !== lastDom) { body += '<tr class="dhr"><td colspan="' + (D.bus.length + 2) + '"><div class="dh">' + esc(r.domain) + '</div></td></tr>'; lastDom = r.domain; }
-    body += '<tr><td><div class="bu-cn"><span class="code">' + esc(r.code) + '</span><div><span class="tt">' + esc(r.process) + '</span>' + (r.key ? ' <span class="bu-key">Clé</span>' : '') + '<div class="muted sm" title="' + esc(r.objective) + '">' + esc(r.objective) + '</div></div></div></td>';
+    body += '<tr><td><div class="bu-cn"><span class="code">' + esc(r.code) + '</span><div><span class="tt">' + esc(r.process) + '</span>' + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '<div class="muted sm" title="' + esc(r.objective) + '">' + esc(r.objective) + '</div></div></div></td>';
     D.bus.forEach(function (b) {
       var c = row[b], selc = BU_UI.sel && BU_UI.sel.c === r.code && BU_UI.sel.b === b;
       if (c) { cov++; per[b].ac_n++; if (c.state !== 'todo') assessed++; if (buBad(c.state)) { bad++; names.push(b); per[b].ab++; } if (r.key) { per[b].kc++; if (buBad(c.state)) per[b].kb++; } }
       body += '<td class="bu-c">' + (c ? '<button type="button" class="bu-cell bs-' + c.state + (selc ? ' sel' : '') + '" data-act="bu-cell" data-c="' + esc(r.code) + '" data-b="' + esc(b) + '" title="' + BU_CELL[c.state][1] + '"><b>' + BU_CELL[c.state][0] + '</b><small>' + BU_CELL[c.state][1] + '</small></button>'
-        : '<span class="bu-gap' + (r.key ? ' key' : '') + '" title="' + (r.key ? 'Contrôle clé non couvert' : 'Non couvert') + '">' + (r.key ? 'non couvert' : '·') + '</span>') + '</td>';
+        : '<span class="bu-gap' + (r.key ? ' key' : '') + '" title="' + (r.key ? 'Contr\u00f4le cl\u00e9 non couvert' : 'Non couvert') + '">' + (r.key ? 'non couvert' : '\u00b7') + '</span>') + '</td>';
     });
     var flag = bad >= 2;
     if (flag) pats.push({ r: r, bad: bad, names: names, cov: cov });
-    body += '<td class="bu-t">' + (cov ? '<b>' + bad + '/' + cov + '</b> <small>anomalie(s)</small>' : '<span class="muted">—</span>') + (flag ? ' <span class="bu-pat">◆ Pattern</span>' : '') + '</td></tr>';
+    body += '<td class="bu-t">' + (cov ? '<b>' + bad + '/' + cov + '</b> <small>anomalie(s)</small>' : '<span class="muted">\u2014</span>') + (flag ? ' <span class="bu-pat">\u25c6 Pattern</span>' : '') + '</td></tr>';
   });
-  var foot = '<tr class="bu-foot"><td>Contrôles clés couverts</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kc + '/' + keys.length + '</b><small>' + buPct(per[b].kc, keys.length) + '</small></td>'; }).join('') + '<td></td></tr>' +
-    '<tr class="bu-foot"><td>Anomalies sur contrôles clés</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kb + '/' + per[b].kc + '</b><small>' + buPct(per[b].kb, per[b].kc) + '</small></td>'; }).join('') + '<td></td></tr>' +
-    '<tr class="bu-foot"><td>Anomalies, tous contrôles</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].ab + '/' + per[b].ac_n + '</b><small>' + buPct(per[b].ab, per[b].ac_n) + '</small></td>'; }).join('') + '<td></td></tr>';
-  var head = '<tr><th>Contrôle</th>' + D.bus.map(function (b) { return '<th class="bu-c"><div class="bu-bn">' + esc(b) + '</div><small>' + D.buYear[b] + '</small></th>'; }).join('') + '<th class="bu-t">Toutes BU</th></tr>';
+  var foot = '<tr class="bu-foot"><td>Contr\u00f4les cl\u00e9s couverts</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kc + '/' + keys.length + '</b><small>' + buPct(per[b].kc, keys.length) + '</small></td>'; }).join('') + '<td></td></tr>' +
+    '<tr class="bu-foot"><td>Anomalies sur contr\u00f4les cl\u00e9s</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kb + '/' + per[b].kc + '</b><small>' + buPct(per[b].kb, per[b].kc) + '</small></td>'; }).join('') + '<td></td></tr>' +
+    '<tr class="bu-foot"><td>Anomalies, tous contr\u00f4les</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].ab + '/' + per[b].ac_n + '</b><small>' + buPct(per[b].ab, per[b].ac_n) + '</small></td>'; }).join('') + '<td></td></tr>';
+  var head = '<tr><th>Contr\u00f4le</th>' + D.bus.map(function (b) { return '<th class="bu-c"><div class="bu-bn">' + esc(b) + '</div><small>' + D.buYear[b] + '</small></th>'; }).join('') + '<th class="bu-t">Toutes BU</th></tr>';
   var kcov = 0, kbad = 0, ktot = keys.length * D.bus.length;
   D.bus.forEach(function (b) { kcov += per[b].kc; kbad += per[b].kb; });
-  h += '<div class="kpis">' + kpi(D.bus.length, 'BU auditées') + kpi(buPct(kcov, ktot), 'Couverture des contrôles clés', 'done', kcov + ' sur ' + ktot + ' (' + keys.length + ' clés × ' + D.bus.length + ' BU)') +
-    kpi(kbad, 'Anomalies sur contrôles clés', 'red', buPct(kbad, kcov) + ' des clés testées') + kpi(pats.length, 'Contrôles en pattern', 'orange', 'anomalie dans ≥ 2 BU') + '</div>';
-  h += '<div class="card"><div class="ch"><h2>Contrôles × BU</h2><div class="bu-leg"><span><i class="bs-green"></i>Pass</span><span><i class="bs-orange"></i>Fail</span><span><i class="bs-red"></i>Non en place</span><span><i class="bs-todo"></i>À tester</span><span class="bu-gap key">non couvert = clé manquante</span></div></div>' +
-    '<div class="tbw"><table class="tb bu"><thead>' + head + '</thead><tbody>' + (body || '<tr><td colspan="' + (D.bus.length + 2) + '" class="empty">Aucun contrôle pour ce filtre.</td></tr>') + foot + '</tbody></table></div>' +
-    '<p class="muted sm bu-note">' + (BU_UI.final ? 'Maîtrise à date : un contrôle remédié (toutes actions clôturées) apparaît en Pass.' : 'Maîtrise initiale : résultat de l\'audit, sans tenir compte des actions.') + ' Cliquez une cellule pour le détail.' +
-    (D.orphans ? ' ' + D.orphans + ' contrôle(s) d\'audits BU ne figurent pas dans le référentiel (code inconnu) et sont ignorés.' : '') + '</p></div>';
+  h += '<div class="kpis">' + kpi(D.bus.length, 'BU audit\u00e9es') + kpi(buPct(kcov, ktot), 'Couverture des contr\u00f4les cl\u00e9s', 'done', kcov + ' sur ' + ktot + ' (' + keys.length + ' cl\u00e9s \u00d7 ' + D.bus.length + ' BU)') +
+    kpi(kbad, 'Anomalies sur contr\u00f4les cl\u00e9s', 'red', buPct(kbad, kcov) + ' des cl\u00e9s test\u00e9es') + kpi(pats.length, 'Contr\u00f4les en pattern', 'orange', 'anomalie dans \u2265 2 BU') + '</div>';
+  h += '<div class="card"><div class="ch"><h2>Contr\u00f4les \u00d7 BU</h2><div class="bu-leg"><span><i class="bs-green"></i>Pass</span><span><i class="bs-orange"></i>Fail</span><span><i class="bs-red"></i>Non en place</span><span><i class="bs-todo"></i>\u00c0 tester</span><span class="bu-gap key">non couvert = cl\u00e9 manquante</span></div></div>' +
+    '<div class="tbw"><table class="tb bu"><thead>' + head + '</thead><tbody>' + (body || '<tr><td colspan="' + (D.bus.length + 2) + '" class="empty">Aucun contr\u00f4le pour ce filtre.</td></tr>') + foot + '</tbody></table></div>' +
+    '<p class="muted sm bu-note">' + (BU_UI.final ? 'Ma\u00eetrise \u00e0 date : un contr\u00f4le rem\u00e9di\u00e9 (toutes actions cl\u00f4tur\u00e9es) appara\u00eet en Pass.' : 'Ma\u00eetrise initiale : r\u00e9sultat de l\'audit, sans tenir compte des actions.') + ' Cliquez une cellule pour le d\u00e9tail.' +
+    (D.orphans ? ' ' + D.orphans + ' contr\u00f4le(s) d\'audits BU ne figurent pas dans le r\u00e9f\u00e9rentiel (code inconnu) et sont ignor\u00e9s.' : '') + '</p></div>';
   if (pats.length) {
     pats.sort(function (x, y) { return y.bad - x.bad || (y.r.key ? 1 : 0) - (x.r.key ? 1 : 0); });
-    h += '<div class="card"><div class="ch"><h2>Patterns identifiés</h2><span class="muted sm">Contrôles en anomalie dans au moins 2 BU</span></div><div class="bu-pats">' +
-      pats.map(function (x) { return '<div class="bu-p"><div><span class="code">' + esc(x.r.code) + '</span> <b>' + esc(x.r.process) + '</b>' + (x.r.key ? ' <span class="bu-key">Clé</span>' : '') + '</div><span class="muted sm">' + esc(x.r.domain) + '</span><div class="bu-pb"><span class="bu-pat">' + x.bad + ' / ' + x.cov + ' BU</span> ' +
+    h += '<div class="card"><div class="ch"><h2>Patterns identifi\u00e9s</h2><span class="muted sm">Contr\u00f4les en anomalie dans au moins 2 BU</span></div><div class="bu-pats">' +
+      pats.map(function (x) { return '<div class="bu-p"><div><span class="code">' + esc(x.r.code) + '</span> <b>' + esc(x.r.process) + '</b>' + (x.r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '</div><span class="muted sm">' + esc(x.r.domain) + '</span><div class="bu-pb"><span class="bu-pat">' + x.bad + ' / ' + x.cov + ' BU</span> ' +
         x.names.map(function (n) { return '<span class="chip-s">' + esc(n) + '</span>'; }).join('') + '</div></div>'; }).join('') + '</div></div>';
   }
   if (BU_UI.sel && D.cell[BU_UI.sel.c] && D.cell[BU_UI.sel.c][BU_UI.sel.b]) {
     var cell = D.cell[BU_UI.sel.c][BU_UI.sel.b];
-    h += '<div class="card"><div class="ch"><h2>' + esc(BU_UI.sel.c) + ' — ' + esc(BU_UI.sel.b) + '</h2><button type="button" class="lnk" data-act="bu-cell" data-c="" data-b="">Fermer</button></div><div class="tbw"><table class="tb"><thead><tr><th style="width:40%">Contrôle (objectif local)</th><th>Audit</th><th>Maîtrise initiale</th><th>Maîtrise à date</th><th class="r">Actions</th></tr></thead><tbody>' +
+    h += '<div class="card"><div class="ch"><h2>' + esc(BU_UI.sel.c) + ' \u2014 ' + esc(BU_UI.sel.b) + '</h2><button type="button" class="lnk" data-act="bu-cell" data-c="" data-b="">Fermer</button></div><div class="tbw"><table class="tb"><thead><tr><th style="width:40%">Contr\u00f4le (objectif local)</th><th>Audit</th><th>Ma\u00eetrise initiale</th><th>Ma\u00eetrise \u00e0 date</th><th class="r">Actions</th></tr></thead><tbody>' +
       cell.items.map(function (x) { var st = x.st;
         return '<tr><td><span class="code">' + esc(x.control.code) + '</span> ' + esc(x.control.desc) + '</td><td class="sm"><button type="button" class="lnk" data-open="' + x.audit.id + '">' + esc(x.audit.title) + '</button></td>' +
           '<td><span class="cs cs-' + st.base + '">' + AF2.CSTATE[st.base] + '</span></td><td><span class="cs cs-' + st.state + '">' + stateLabel(st) + '</span></td>' +
@@ -121,19 +121,19 @@ function vBUMatrix() {
   return h;
 }
 
-// ── Sélecteur de contrôles du programme commun dans un audit BU
+// \u2500\u2500 S\u00e9lecteur de contr\u00f4les du programme commun dans un audit BU
 function buPicker(a, d, domId) {
   var have = {}; d.controls.forEach(function (c) { have[c.code] = 1; });
   var list = (S.buRepo || []).filter(function (r) { return !have[r.code] && (!domId || buDomId(r.domain) === domId); });
-  if (!(S.buRepo || []).length) { toast('Référentiel BU vide : importez-le depuis BU Controls'); return; }
-  if (!list.length) { toast('Tous les contrôles du programme sont déjà dans cet audit'); return; }
+  if (!(S.buRepo || []).length) { toast('R\u00e9f\u00e9rentiel BU vide : importez-le depuis BU Controls'); return; }
+  if (!list.length) { toast('Tous les contr\u00f4les du programme sont d\u00e9j\u00e0 dans cet audit'); return; }
   var byDom = {}; list.forEach(function (r) { (byDom[r.domain] = byDom[r.domain] || []).push(r); });
-  var body = '<form id="fm" class="fm"><div class="full"><button type="button" class="bs sm" data-act="bu-pick" data-k="key">Cocher les clés</button> <button type="button" class="bs sm" data-act="bu-pick" data-k="all">Tout cocher</button> <button type="button" class="bs sm" data-act="bu-pick" data-k="none">Décocher</button></div><div class="full bu-pickl">' +
+  var body = '<form id="fm" class="fm"><div class="full"><button type="button" class="bs sm" data-act="bu-pick" data-k="key">Cocher les cl\u00e9s</button> <button type="button" class="bs sm" data-act="bu-pick" data-k="all">Tout cocher</button> <button type="button" class="bs sm" data-act="bu-pick" data-k="none">D\u00e9cocher</button></div><div class="full bu-pickl">' +
     Object.keys(byDom).map(function (dm) { return '<div class="dgp"><div class="dgt">' + esc(dm) + '</div>' + byDom[dm].map(function (r) {
-      return '<label><input type="checkbox" name="rc" value="' + esc(r.code) + '"' + (r.key ? ' checked' : '') + ' data-key="' + (r.key ? 1 : 0) + '"> <span class="code">' + esc(r.code) + '</span> ' + esc(r.process) + (r.key ? ' <span class="bu-key">Clé</span>' : '') + '</label>'; }).join('') + '</div>'; }).join('') + '</div></form>';
-  modal('Ajouter des contrôles du programme BU', body, function () {
+      return '<label><input type="checkbox" name="rc" value="' + esc(r.code) + '"' + (r.key ? ' checked' : '') + ' data-key="' + (r.key ? 1 : 0) + '"> <span class="code">' + esc(r.code) + '</span> ' + esc(r.process) + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '</label>'; }).join('') + '</div>'; }).join('') + '</div></form>';
+  modal('Ajouter des contr\u00f4les du programme BU', body, function () {
     var sel = Array.prototype.map.call(document.querySelectorAll('#fm input[name=rc]:checked'), function (x) { return x.value; });
-    if (!sel.length) { toast('Aucun contrôle coché'); return false; }
+    if (!sel.length) { toast('Aucun contr\u00f4le coch\u00e9'); return false; }
     sel.forEach(function (code) {
       var r = S.buRepo.find(function (x) { return x.code === code; });
       d.controls.push(normControl({ processId: buDomId(r.domain), subProcess: r.process, code: r.code, desc: r.objective, existing: true }));
@@ -142,7 +142,7 @@ function buPicker(a, d, domId) {
   });
 }
 
-// ── Import du référentiel BU (feuille « Control Repository »)
+// \u2500\u2500 Import du r\u00e9f\u00e9rentiel BU (feuille \u00ab Control Repository \u00bb)
 async function buImportRepo(file) {
   if (!xlReady()) return;
   var wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -154,8 +154,8 @@ async function buImportRepo(file) {
     if (!code) continue;
     var ex = S.buRepo.find(function (x) { return x.code === code; });
     var o = { id: ex ? ex.id : 'bur_' + code, code: code, domain: g(r, ['Domain', 'Domaine']), process: g(r, ['Process', 'Processus']) || g(r, ['Control Name']),
-      objective: g(r, ['Control Objective', 'Objectif']), key: /^key$|^cl[eé]$/i.test(g(r, ['Classification', 'Key / Non-key'])) };
+      objective: g(r, ['Control Objective', 'Objectif']), key: /^key$|^cl[e\u00e9]$/i.test(g(r, ['Classification', 'Key / Non-key'])) };
     await Store.save('buRepo', o); if (ex) upd++; else n++;
   }
-  toast('Référentiel BU : ' + n + ' ajouté(s), ' + upd + ' mis à jour'); render();
+  toast('R\u00e9f\u00e9rentiel BU : ' + n + ' ajout\u00e9(s), ' + upd + ' mis \u00e0 jour'); render();
 }
