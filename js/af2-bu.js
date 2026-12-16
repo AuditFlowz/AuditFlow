@@ -56,10 +56,10 @@ function vBU() {
 
 function vBURepo() {
   var ed = canEdit(), nk = S.buRepo.filter(function (r) { return r.key; }).length;
-  var h = '<div class="card"><div class="ch"><h2>R\u00e9f\u00e9rentiel des contr\u00f4les BU</h2><span class="muted sm">' + S.buRepo.length + ' contr\u00f4les \u00b7 ' + nk + ' cl\u00e9s \u00b7 ' + (S.buRepo.length - nk) + ' non cl\u00e9s</span></div><div class="tbw"><table class="tb"><thead><tr><th style="width:8%">ID</th><th style="width:18%">Domaine</th><th style="width:18%">Process</th><th>Objectif de contr\u00f4le</th><th style="width:12%">Classification</th></tr></thead><tbody>';
+  var h = '<div class="card"><div class="ch"><h2>R\u00e9f\u00e9rentiel des contr\u00f4les BU</h2>' + (ed ? '<button type="button" class="bp" data-act="bu-new">+ Ajouter un contr\u00f4le</button>' : '') + '<span class="muted sm">' + S.buRepo.length + ' contr\u00f4les \u00b7 ' + nk + ' cl\u00e9s \u00b7 ' + (S.buRepo.length - nk) + ' non cl\u00e9s</span></div><div class="tbw"><table class="tb"><thead><tr><th style="width:8%">ID</th><th style="width:18%">Domaine</th><th style="width:18%">Process</th><th>Objectif de contr\u00f4le</th><th style="width:12%">Classification</th>' + (ed ? '<th style="width:5%"></th>' : '') + '</tr></thead><tbody>';
   S.buRepo.forEach(function (r) {
     h += '<tr><td><span class="code">' + esc(r.code) + '</span></td><td class="sm">' + esc(r.domain) + '</td><td class="sm">' + esc(buLabel(r)) + '</td><td class="sm">' + esc(r.objective) + '</td><td>' +
-      (ed ? '<select data-burk="' + esc(r.id) + '"><option value="1"' + (r.key ? ' selected' : '') + '>Cl\u00e9</option><option value="0"' + (r.key ? '' : ' selected') + '>Non cl\u00e9</option></select>' : (r.key ? '<span class="bu-key">Cl\u00e9</span>' : 'Non cl\u00e9')) + '</td></tr>';
+      (ed ? '<select data-burk="' + esc(r.id) + '"><option value="1"' + (r.key ? ' selected' : '') + '>Cl\u00e9</option><option value="0"' + (r.key ? '' : ' selected') + '>Non cl\u00e9</option></select>' : (r.key ? '<span class="bu-key">Cl\u00e9</span>' : 'Non cl\u00e9')) + '</td>' + (ed ? '<td><button type="button" class="ic" title="Modifier / supprimer" data-act="bu-edit" data-id="' + esc(r.id) + '">\u270e</button></td>' : '') + '</tr>';
   });
   return h + '</tbody></table></div></div>';
 }
@@ -159,5 +159,48 @@ async function buImportRepo(file) {
       objective: g(r, ['Control Objective', 'Objectif']), key: cl ? /^key$|^cl[e\u00e9]$/i.test(cl) : true };
     await Store.save('buRepo', o); if (ex) upd++; else n++;
   }
-  toast('R\u00e9f\u00e9rentiel BU : ' + n + ' ajout\u00e9(s), ' + upd + ' mis \u00e0 jour'); render();
+  var ns = await buSyncAll();
+  toast('R\u00e9f\u00e9rentiel BU : ' + n + ' ajout\u00e9(s), ' + upd + ' mis \u00e0 jour' + (ns ? ' \u00b7 ' + ns + ' audit(s) de BU resynchronis\u00e9(s)' : '')); render();
+}
+
+// -- Propagation du referentiel vers les controles deja presents dans les audits de BU
+function buApply(c, r) { var ch = c.code !== r.code || c.subProcess !== r.process || c.desc !== r.objective || c.processId !== buDomId(r.domain); c.code = r.code; c.subProcess = r.process; c.desc = r.objective; c.processId = buDomId(r.domain); return ch; }
+async function buSync(oldCode, r) {
+  var n = 0;
+  for (var i = 0; i < S.plan.length; i++) {
+    var a = S.plan[i], d = S.auditData[a.id]; if (a.type !== 'BU' || !d) continue;
+    var ch = false; d.controls.forEach(function (c) { if (c.code === oldCode && buApply(c, r)) ch = true; });
+    if (ch) { await Store.saveAudit(a.id); n++; }
+  }
+  return n;
+}
+async function buSyncAll() { var n = 0; for (var i = 0; i < S.buRepo.length; i++) n += await buSync(S.buRepo[i].code, S.buRepo[i]); return n; }
+function buUsedIn(code) { var l = []; S.plan.forEach(function (a) { var d = S.auditData[a.id]; if (a.type === 'BU' && d && d.controls.some(function (c) { return c.code === code; })) l.push((a.bu || a.title) + ' ' + a.year); }); return l; }
+
+function buForm(r) {
+  var isNew = !r, old = r ? r.code : '';
+  r = r ? clone(r) : { id: '', code: '', domain: '', process: '', name: '', objective: '', key: true };
+  var doms = buDomains(), dl = '<datalist id="bu-dl">' + doms.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
+  var used = isNew ? [] : buUsedIn(old);
+  modal(isNew ? 'Ajouter un contr\u00f4le au programme BU' : 'Modifier le contr\u00f4le ' + old,
+    '<form id="fm" class="fm"><label>ID contr\u00f4le<input name="code" value="' + esc(r.code) + '" required></label>' +
+    '<label>Domaine<input name="domain" list="bu-dl" value="' + esc(r.domain) + '" required></label>' + dl +
+    '<label>Process<input name="process" value="' + esc(r.process) + '" required></label>' +
+    '<label>Nom du contr\u00f4le<input name="name" value="' + esc(r.name) + '"></label>' +
+    '<label class="full">Objectif de contr\u00f4le<textarea name="objective" rows="3">' + esc(r.objective) + '</textarea></label>' +
+    '<label>Classification<select name="key"><option value="1"' + (r.key ? ' selected' : '') + '>Cl\u00e9</option><option value="0"' + (r.key ? '' : ' selected') + '>Non cl\u00e9</option></select></label>' +
+    (used.length ? '<p class="muted sm full">Pr\u00e9sent dans ' + used.length + ' audit(s) de BU (' + esc(used.join(', ')) + ') : le code, le process et l\u2019objectif y seront mis \u00e0 jour \u00e0 l\u2019enregistrement.</p>' : '') + '</form>',
+    async function () {
+      var f = $('fm'); if (!f.reportValidity()) return false;
+      var fd = new FormData(f), g = function (k) { return String(fd.get(k) || '').trim(); }, code = g('code');
+      if (S.buRepo.some(function (x) { return x.code === code && x.id !== r.id; })) { toast('Cet ID existe d\u00e9j\u00e0 dans le r\u00e9f\u00e9rentiel'); return false; }
+      r.code = code; r.domain = g('domain'); r.process = g('process'); r.name = g('name'); r.objective = g('objective'); r.key = g('key') === '1';
+      if (isNew) r.id = 'bur_' + code;
+      await Store.save('buRepo', r);
+      var n = isNew ? 0 : await buSync(old, r);
+      toast('Contr\u00f4le enregistr\u00e9' + (n ? ' \u00b7 ' + n + ' audit(s) mis \u00e0 jour' : '')); render();
+    }, isNew ? null : async function () {
+      if (!confirm('Supprimer ' + old + ' du r\u00e9f\u00e9rentiel ?' + (used.length ? '\n\nIl est utilis\u00e9 dans : ' + used.join(', ') + '.\nCes audits conservent le contr\u00f4le, mais il ne sera plus compt\u00e9 dans BU Controls.' : ''))) return false;
+      await Store.remove('buRepo', r.id); toast('Contr\u00f4le supprim\u00e9 du r\u00e9f\u00e9rentiel'); render();
+    });
 }

@@ -1092,6 +1092,8 @@ document.addEventListener('click', function (e) {
     'fc-toggle': function () { var c = S.campaigns.find(function (z) { return z.id === FC_UI.id; }); c.status = c.status === 'open' ? 'closed' : 'open'; busy(function () { return Store.save('campaigns', c); }); render(); },
     'fc-addall': function () { fcAddMissing(); }, 'fc-xls': function () { fcExport(); },
     'bu-tab': function () { BU_UI.tab = t.dataset.k; render(); },
+    'bu-new': function () { buForm(null); },
+    'bu-edit': function () { buForm(S.buRepo.find(function (x) { return x.id === id; })); },
     'bu-pick': function () { document.querySelectorAll('#fm input[name=rc]').forEach(function (x) { x.checked = t.dataset.k === 'all' || (t.dataset.k === 'key' && x.dataset.key === '1'); }); },
     'bu-mode': function () { BU_UI.final = t.dataset.k === 'final'; render(); },
     'bu-tog': function () { BU_UI.open[t.dataset.p] = !BU_UI.open[t.dataset.p]; render(); },
