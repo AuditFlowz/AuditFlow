@@ -9,7 +9,7 @@ var XL_CTRL_HEAD = ['Processus', 'Sous-processus', 'Risk #', 'Risk description',
   'Control description', 'Owner', 'Type', 'Fréquence'];
 var XL_TEST_HEAD = ['Test #', 'Description du test', 'Contrôles couverts (Control # séparés par ;)', 'Résultat (Pass/Fail)'];
 var XL_FIND_HEAD = ['Finding #', 'Intitulé', 'Constat', 'Type (Design/Operating)', 'Niveau (Severe/Significant/Moderate/Low)', 'Contrôles concernés (Control # séparés par ;)'];
-var XL_ACT_HEAD = ['Finding #', 'Action', 'Owner', 'E-mail owner', 'Échéance (YYYYQQ)', 'Statut (Ouverte/Clôturée)', 'Date de clôture', 'Commentaire'];
+var XL_ACT_HEAD = ['Finding #', 'Action', 'Owner', 'E-mail owner', 'Échéance (YYYYQQ)', 'Statut (Ouverte/Clôturée)', 'Date de clôture', 'Commentaire', 'Échéance initiale', 'Motif du dernier décalage'];
 var XL_RESULT = { pass: 'Pass', passed: 'Pass', reussi: 'Pass', ok: 'Pass', conforme: 'Pass', effectif: 'Pass', fail: 'Fail', failed: 'Fail', echec: 'Fail', ko: 'Fail', non_conforme: 'Fail', ineffectif: 'Fail' };
 var XL_FTYPE = { design: 'design', conception: 'design', operating: 'operating', operating_effectiveness: 'operating', fonctionnement: 'operating', efficacite: 'operating', effectiveness: 'operating' };
 var XL_LEVEL = { severe: 'severe', severe_: 'severe', critique: 'severe', critical: 'severe', significant: 'significant', significatif: 'significant', important: 'significant', moderate: 'moderate', modere: 'moderate', high: 'significant', haut: 'significant', eleve: 'significant', elevee: 'significant', medium: 'moderate', moyen: 'moderate', moyenne: 'moderate', low: 'low', faible: 'low', bas: 'low' };
@@ -41,7 +41,7 @@ function xlTemplate(a, d) {
   var n = Math.max(procs.length, risks.length, AF2.CTYPES.length, AF2.FREQS.length, 3);
   var findCode = {}; d.findings.forEach(function (f) { findCode[f.id] = f.code; });
   var actRows = [XL_ACT_HEAD].concat(S.actions.filter(function (x) { return x.auditId === a.id && findCode[x.findingId]; }).map(function (x) {
-    return [findCode[x.findingId], x.title, x.owner, x.ownerEmail, normDue(x.due), x.status === 'closed' ? 'Clôturée' : 'Ouverte', x.closedAt || '', x.comment || ''];
+    return [findCode[x.findingId], x.title, x.owner, x.ownerEmail, normDue(x.due), x.status === 'closed' ? 'Clôturée' : 'Ouverte', x.closedAt || '', x.comment || '', actionShifts(x).length ? actionInitial(x) : '', actionShifts(x).length ? (actionShifts(x)[actionShifts(x).length - 1].c || '') : ''];
   }));
   var lists = [['Processus', '', 'Risk #', 'Risque URD', '', 'Existant', '', 'Type', '', 'Fréquence', '', 'Résultat test', '', 'Type finding', '', 'Niveau finding']];
   for (var i = 0; i < n; i++) {
@@ -63,7 +63,7 @@ function xlTemplate(a, d) {
     ['À l\'import : un Control #, Test # ou Finding # déjà présent dans l\'outil est mis à jour, sinon il est ajouté.'],
     ['Rien n\'est supprimé : pour retirer un élément, utilisez la croix dans l\'outil.'],
     ['Onglet « Actions » : une ligne par action, rattachée à un Finding # (de l\'onglet « Findings » ou déjà présent dans l\'outil).'],
-    ['  • Finding # et Action sont obligatoires. Échéance au format 2026Q2 (ou une date). Statut : Ouverte (par défaut) ou Clôturée.'],
+    ['  • Finding # et Action sont obligatoires. Échéance au format 2026Q2 (ou une date). Statut : Ouverte (par défaut) ou Clôturée. Échéance initiale (facultatif) : si elle diffère de l\'échéance, l\'action est enregistrée comme décalée.'],
     ['  • La date de clôture (AAAA-MM-JJ) est indispensable pour une action clôturée : elle sert au calcul de la maîtrise à date.'],
     ['  • L\'e-mail de l\'owner permet les relances ; sans e-mail l\'action est importée mais ne peut pas être relancée.'],
     ['  • Une action est mise à jour si une action de même texte existe déjà pour ce finding, sinon elle est ajoutée.']
@@ -212,7 +212,7 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
     var o = xlNorm(raw), line = 'Actions, ligne ' + (i + 2);
     var fc = xlGet(o, ['finding', 'finding_ref'], 'finding'), text = xlGet(o, ['action', 'action_text', 'description']), owner = xlGet(o, ['owner', 'responsable']);
     var mail = xlGet(o, ['e_mail_owner', 'email_owner', 'email', 'e_mail', 'mail'], 'e_mail') || xlGet(o, [], 'email');
-    var due = xlGet(o, ['echeance', 'due'], 'echeance'), stv = xlGet(o, ['statut', 'status'], 'statut'), cl = xlGet(o, ['date_de_cloture', 'closed_at'], 'date_de'), com = xlGet(o, ['commentaire', 'comment']);
+    var due = xlGet(o, ['echeance', 'due'], 'echeance'), stv = xlGet(o, ['statut', 'status'], 'statut'), cl = xlGet(o, ['date_de_cloture', 'closed_at'], 'date_de'), com = xlGet(o, ['commentaire', 'comment']), di = xlGet(o, ['echeance_initiale', 'initial_due'], 'echeance_init'), motif = xlGet(o, ['motif_du_dernier_decalage', 'motif', 'shift_reason'], 'motif');
     if (!fc && !text && !owner && !due) return;
     var errs = [];
     if (!text) errs.push('action manquante');
@@ -236,7 +236,15 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
     if (!mail) noMail++;
     var ex = S.actions.find(function (x) { return x.auditId === a.id && x.findingId === fid && (x.title || '').trim().toLowerCase() === text.toLowerCase(); });
     if (ex) res.updA++; else res.newA++;
-    res.acts.push({ id: ex ? ex.id : uid('ac'), data: { title: text, owner: owner, ownerEmail: mail, due: nd, status: status, closedAt: closedAt, auditId: a.id, findingId: fid, comment: com } });
+    var dd = { title: text, owner: owner, ownerEmail: mail, due: nd, status: status, closedAt: closedAt, auditId: a.id, findingId: fid, comment: com };
+    var ndi = di ? normDue(di) : '';
+    if (di && !dueDate(ndi)) { res.warnings.push(line + ' : échéance initiale « ' + di + ' » non reconnue (ignorée)'); ndi = ''; }
+    if (ndi && nd && ndi !== nd) {
+      dd.dueInitial = ndi;
+      var oldH = ex && ex.history ? ex.history : [];
+      dd.history = oldH.length ? oldH : [{ d: today(), from: ndi, to: nd, c: motif || 'Import Excel', by: 'Import' }];
+    } else if (ndi) dd.dueInitial = ndi;
+    res.acts.push({ id: ex ? ex.id : uid('ac'), data: dd });
   });
   if (noMail) res.warnings.push(noMail + ' action(s) sans e-mail owner : importées, mais aucune relance ne pourra être envoyée');
   // Contrôles testés en Fail sans finding

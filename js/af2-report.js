@@ -158,12 +158,13 @@ function svgToPng(id, name) {
 // ═══════════════════════════════════════════════════════════════════
 function vReport() {
   var r = rpInit();
-  var tabs = [['env', 'Environnement de contrôle'], ['actions', 'Plans d\'action'], ['coverage', 'Couverture du plan'], ['onepager', 'One-pager audit']];
+  var tabs = [['env', 'Environnement de contrôle'], ['actions', 'Plans d\'action'], ['followup', 'Suivi des actions'], ['coverage', 'Couverture du plan'], ['onepager', 'One-pager audit']];
   var h = pageHead('Reporting comité', 'Visuels prêts pour le comité d\'audit (export PNG pour PowerPoint)',
     '<div class="segs" role="group" aria-label="Langue des visuels"><button type="button" class="seg' + (r.lang === 'en' ? ' sel' : '') + '" data-rplang="en">EN</button><button type="button" class="seg' + (r.lang === 'fr' ? ' sel' : '') + '" data-rplang="fr">FR</button></div>');
   h += '<div class="tabs">' + tabs.map(function (t) { return '<button type="button" class="tab' + (r.tab === t[0] ? ' sel' : '') + '" data-rptab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (r.tab === 'env') h += vReportEnv(r);
   if (r.tab === 'actions') h += vReportActions(r);
+  if (r.tab === 'followup') h += vReportFollow(r);
   if (r.tab === 'coverage') h += vReportCoverage();
   if (r.tab === 'onepager') h += vReportOnePager(r);
   return h;
