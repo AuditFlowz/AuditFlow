@@ -132,8 +132,11 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
     };
     if (!Object.keys(v).some(function (k) { return v[k]; })) return;
     var errs = [];
-    var p = v.proc ? procBySlug[slug(v.proc)] : null;
-    if (!v.proc) { if ((a.processIds || []).length === 1) p = procById(a.processIds[0]); else errs.push('processus manquant'); }
+    // Audit de BU : le contrôle est rattaché au référentiel BU par son Control ID
+    var rp = (a.type === 'BU' && v.code) ? (S.buRepo || []).find(function (x) { return x.code.toLowerCase() === v.code.toLowerCase(); }) : null;
+    if (rp) { v.desc = v.desc || rp.objective; v.sub = v.sub || rp.process; v.proc = ''; }
+    var p = rp ? { id: buDomId(rp.domain) } : (v.proc ? procBySlug[slug(v.proc)] : null);
+    if (rp) { /* ok */ } else if (!v.proc) { if ((a.processIds || []).length === 1) p = procById(a.processIds[0]); else errs.push('processus manquant'); }
     else if (!p) errs.push('processus inconnu « ' + v.proc + ' »');
     var r = riskFind(v.risk);
     if (v.risk && !r) errs.push('Risk # inconnu « ' + v.risk + ' »');
