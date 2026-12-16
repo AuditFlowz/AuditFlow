@@ -21,7 +21,7 @@ var AF2 = {
   CTYPES: ['IT', 'IT Dependent', 'Manual'],
   FREQS: ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Semi-annual', 'Annual', 'Ad hoc'],
   FTYPES: [{ k: 'design', l: 'Design' }, { k: 'operating', l: 'Operating effectiveness' }],
-  LEVELS: [{ k: 'high', l: 'High' }, { k: 'medium', l: 'Medium' }, { k: 'low', l: 'Low' }],
+  LEVELS: [{ k: 'severe', l: 'Severe' }, { k: 'significant', l: 'Significant' }, { k: 'moderate', l: 'Moderate' }, { k: 'low', l: 'Low' }],
   // Maîtrise d'un contrôle : 3 couleurs + « à tester » (non encore évalué)
   CSTATE: { green: 'En place', orange: 'À renforcer', red: 'À mettre en place', todo: 'À tester' }
 };
@@ -126,7 +126,7 @@ function normAuditData(d) {
   d.findings.forEach(function (f) {
     if (!Array.isArray(f.controlIds)) f.controlIds = [];
     if (!f.type) f.type = 'operating';
-    if (!f.level) f.level = 'medium';
+    f.level = normLevel(f.level) || 'moderate';
   });
   return d;
 }
@@ -199,8 +199,8 @@ var MAP = {
   // Référentiel de contrôles des audits de BU (programme commun) — stocké dans AF2_Config
   buRepo: {
     list: 'AF2_Config',
-    to: function (c) { return { Title: 'BU ' + c.code, value_json: JSON.stringify({ kind: 'burepo', code: c.code, domain: c.domain, process: c.process, objective: c.objective, key: c.key ? 1 : 0 }) }; },
-    from: function (f) { var v = jparse(f.value_json, {}); return (v && v.kind === 'burepo' && f.af_id && v.code) ? { id: f.af_id, code: v.code, domain: v.domain || '', process: v.process || '', objective: v.objective || '', key: !!v.key } : null; }
+    to: function (c) { return { Title: 'BU ' + c.code, value_json: JSON.stringify({ kind: 'burepo', code: c.code, domain: c.domain, process: c.process, name: c.name || '', objective: c.objective, key: c.key ? 1 : 0 }) }; },
+    from: function (f) { var v = jparse(f.value_json, {}); return (v && v.kind === 'burepo' && f.af_id && v.code) ? { id: f.af_id, code: v.code, domain: v.domain || '', process: v.process || '', name: v.name || '', objective: v.objective || '', key: !!v.key } : null; }
   },
   actions: {
     list: 'AF2_Actions',
@@ -212,7 +212,7 @@ var MAP = {
     },
     from: function (f) {
       return { id: f.af_id, title: f.action_text || f.Title || '', owner: f.owner || '', ownerEmail: f.owner_email || '', due: f.due || '',
-        status: f.action_status === 'closed' ? 'closed' : 'open', auditId: f.audit_id || '', findingId: f.finding_id || '', level: f.level || '',
+        status: f.action_status === 'closed' ? 'closed' : 'open', auditId: f.audit_id || '', findingId: f.finding_id || '', level: normLevel(f.level),
         controlIds: jparse(f.control_ids_json, []), comment: f.comment || '', closedAt: f.closed_at || '',
         reminders: jparse(f.reminders_json, []), v1Id: f.v1_id || '' };
     }
@@ -359,7 +359,8 @@ var Store = {
     var raw = jparse(localStorage.getItem(Store.DEMO_KEY), null) || demoSeed();
     Object.assign(S, raw);
     if (!raw.committees) { var cyr = new Date().getFullYear(); S.committees = [{ id: 'cm_d1', date: cyr + '-03-18', label: "Comité d'audit" }, { id: 'cm_d2', date: cyr + '-09-23', label: "Comité d'audit" }]; }
-    if (!raw.buRepo) S.buRepo = buRepoSeed();
+    if (!raw.buRepo || (S.buRepo[0] && S.buRepo[0].name === undefined)) S.buRepo = buRepoSeed();
+    S.actions.forEach(function (x) { x.level = normLevel(x.level); });
     Object.keys(S.auditData).forEach(function (k) { normAuditData(S.auditData[k]); });
     S.user = S.users[0];
   },
@@ -439,6 +440,12 @@ function auditClosed(a) { var d = S.auditData[a.id]; return !!(d && d.steps[4].s
 function statusLabel(k) { var s = AF2.STEP_STATUS.find(function (x) { return x.k === k; }); return s ? s.l : k; }
 function opinionOf(k) { return AF2.OPINIONS.find(function (o) { return o.k === k; }) || null; }
 function ftypeLabel(k) { var f = AF2.FTYPES.find(function (x) { return x.k === k; }); return f ? f.l : k; }
+// Niveaux de finding : Severe / Significant / Moderate / Low (anciens High -> Significant, Medium -> Moderate)
+function normLevel(k) {
+  k = String(k || '').toLowerCase();
+  var m = { high: 'significant', medium: 'moderate', severe: 'severe', significant: 'significant', moderate: 'moderate', low: 'low' };
+  return m[k] || '';
+}
 function levelLabel(k) { var f = AF2.LEVELS.find(function (x) { return x.k === k; }); return f ? f.l : '—'; }
 
 function findFinding(auditId, fid) { var d = S.auditData[auditId]; return d ? d.findings.find(function (f) { return f.id === fid; }) || null : null; }
@@ -563,9 +570,10 @@ var V1_TO_V2_STEP = { 0: 0, 2: 0, 3: 1, 4: 1, 1: 2, 5: 3, 6: 4, 7: 4, 9: 4, 8: 5
 var V2_FROM_V1 = [[0, 2], [3, 4], [1], [5], [6, 7, 9], [8]];
 function v1Level(s) {
   s = String(s || '').toLowerCase();
-  if (/high|élev|eleve|major|critical|critique|haut|3/.test(s)) return 'high';
+  if (/critical|critique|severe|sév/.test(s)) return 'severe';
+  if (/high|élev|eleve|major|haut|signif|3/.test(s)) return 'significant';
   if (/low|faible|minor|bas|1/.test(s)) return 'low';
-  return s ? 'medium' : '';
+  return s ? 'moderate' : '';
 }
 
 var Migration = {
@@ -670,7 +678,7 @@ var Migration = {
       (jparse(df.findings_json, []) || []).forEach(function (fd, k) {
         var title = fd.title || fd.titre || fd.name || fd.observation || ('Finding ' + (k + 1));
         var type = /design/i.test((fd.type || '') + (fd.issueType || '') + (fd.category || '')) ? 'design' : 'operating';
-        var level = v1Level(fd.rating || fd.severity || fd.risk || fd.riskLevel || fd.priority || fd.level) || 'medium';
+        var level = v1Level(fd.rating || fd.severity || fd.risk || fd.riskLevel || fd.priority || fd.level) || 'moderate';
         findingLevel[fd.id] = level;
         d.findings.push({ id: fd.id || uid('f'), code: 'F' + (k + 1), title: title, desc: fd.description || fd.fact || '', type: type, level: level, controlIds: fd.controlIds || [] });
       });
@@ -729,8 +737,8 @@ var Migration = {
 //  JEU DE DÉMONSTRATION
 // ═══════════════════════════════════════════════════════════════════
 // Référentiel BU : [code, domaine, process, objectif, clé(1/0)]
-var BU_REPO_SEED = [["PR-01", "Procurement & P2P", "Supplier Selection", "Suppliers are selected through a competitive and documented process", 0], ["PR-02", "Procurement & P2P", "Supplier Master Data", "Supplier creation and bank detail changes are independently verified and approved", 1], ["PR-03", "Procurement & P2P", "Purchase Authorization", "Purchases are approved before commitment in line with Delegation of Authority", 1], ["PR-04", "Procurement & P2P", "Invoice Processing", "Invoices are matched with approved orders and evidence of receipt or service", 1], ["PR-05", "Procurement & P2P", "Payment Processing", "Supplier payments are reviewed and authorized before execution", 1], ["PR-06", "Procurement & P2P", "Procurement Monitoring", "Procurement exceptions are identified, reviewed and resolved", 0], ["ACC-01", "Accounting & Financial Reporting", "Journal Entries", "Manual journal entries are supported, reviewed and approved", 1], ["ACC-02", "Accounting & Financial Reporting", "Bank Reconciliation", "Bank accounts are reconciled and differences resolved", 1], ["ACC-03", "Accounting & Financial Reporting", "Financial System Access", "Financial system access is authorized and periodically reviewed", 1], ["ACC-04", "Accounting & Financial Reporting", "Fixed Assets", "Fixed assets are inventoried and reconciled with accounting records", 0], ["TRE-01", "Cash & Treasury", "Bank Account Management", "Bank accounts and authorized signatories are maintained and reviewed", 1], ["TRE-02", "Cash & Treasury", "Cash Disbursement", "Cash disbursements are authorized with segregation of duties", 1], ["HR-01", "Human Resources & Payroll", "Recruitment", "Recruitment and compensation offers are documented and approved", 0], ["HR-02", "Human Resources & Payroll", "Employee Onboarding", "New hires have complete and approved employment documentation", 0], ["HR-03", "Human Resources & Payroll", "Employee Offboarding", "Departures trigger timely access revocation and asset recovery", 1], ["HR-04", "Human Resources & Payroll", "Payroll Processing", "Payroll is reconciled with employee records and independently reviewed", 1], ["HR-05", "Human Resources & Payroll", "Variable Compensation", "Bonuses and commissions are approved and correctly processed", 0], ["HR-06", "Human Resources & Payroll", "Mandatory Training", "Mandatory training completion is monitored and followed up", 0], ["IT-01", "IT & Information Security", "Logical Access Management", "System access is granted, changed and revoked based on authorization", 1], ["IT-02", "IT & Information Security", "Endpoint Security", "Devices comply with Group security requirements; exceptions are remediated", 1], ["IT-03", "IT & Information Security", "IT Asset Management", "IT assets are inventoried and reconciled with assignments and physical assets", 1], ["IT-04", "IT & Information Security", "Physical IT Security", "Physical access to IT infrastructure is restricted", 1], ["TE-01", "Travel & Expenses", "Expense Approval", "Employee expenses are supported, business-related and approved", 1], ["TE-02", "Travel & Expenses", "Travel Authorization", "Business travel is authorized and compliant with travel requirements", 0], ["TE-03", "Travel & Expenses", "Expense Compliance", "Expense limits, classification and duplicates are checked", 0], ["FAC-01", "Facilities", "Physical Access Management", "Premises access is authorized, reviewed and revoked", 1], ["FAC-02", "Facilities", "Facilities Cost Management", "Office capacity and utilization are monitored for cost optimization", 0], ["OTC-01", "Revenue & Order-to-Cash", "Contract Management", "Customer contracts and commercial commitments are approved and documented", 1], ["OTC-02", "Revenue & Order-to-Cash", "Revenue Recognition", "Revenue is recognized according to contracts and accounting policies", 1], ["OTC-03", "Revenue & Order-to-Cash", "Billing & Collection", "Customer invoices are accurate and collections are monitored", 1], ["PS-01", "Professional Services", "Project Governance", "Projects have approved contracts and appropriate governance", 0], ["PS-02", "Professional Services", "Change Management", "Changes in project scope are approved before execution", 1], ["PS-03", "Professional Services", "Project Acceptance", "Deliverables and customer acceptance are documented", 1], ["CS-01", "Customer Support", "Support Entitlement", "Support access is consistent with customer contractual entitlements", 0], ["CS-02", "Customer Support", "SLA Management", "Support performance against contractual SLAs is monitored", 1], ["CS-03", "Customer Support", "Customer Escalation", "Significant customer issues are escalated, monitored and resolved", 1]];
-function buRepoSeed() { return BU_REPO_SEED.map(function (r) { return { id: 'bur_' + r[0], code: r[0], domain: r[1], process: r[2], objective: r[3], key: !!r[4] }; }); }
+var BU_REPO_SEED = [["ACC-01", "Accounting & Financial Reporting", "Journal Entries", "Manual journal entries are supported, reviewed and approved", 1, "Journal Entries"], ["ACC-02", "Accounting & Financial Reporting", "Bank Reconciliation", "Bank accounts are reconciled and differences resolved", 1, "Bank Reconciliation"], ["ACC-03", "Accounting & Financial Reporting", "Financial System Access", "Financial system access is authorized and periodically reviewed", 1, "Financial System Access"], ["ACC-04", "Accounting & Financial Reporting", "Fixed Assets", "Fixed assets are inventoried and reconciled with accounting records", 1, "Fixed Assets"], ["TRE-01", "Cash & Treasury", "Bank Account Management", "Bank accounts and authorized signatories are maintained and reviewed", 1, "Bank Account Management"], ["TRE-02", "Cash & Treasury", "Cash Disbursement", "Cash disbursements are authorized with segregation of duties", 1, "Cash Disbursement"], ["CS-01", "Customer Support", "Support Entitlement", "Support access is consistent with customer contractual entitlements", 1, "Support Entitlement"], ["CS-02", "Customer Support", "SLA Management", "Support performance against contractual SLAs is monitored", 1, "SLA Management"], ["CS-03", "Customer Support", "Customer Escalation", "Significant customer issues are escalated, monitored and resolved", 1, "Customer Escalation"], ["FAC-01", "Facilities", "Physical Access Management", "Premises access is authorized, reviewed and revoked", 1, "Physical Access Management"], ["HR-01", "Human Resources & Payroll", "Recruitment", "Recruitment is performed by Talent Aquisition and Management with documented offer approvals", 1, "4 Eyes Principal"], ["HR-02", "Human Resources & Payroll", "Employee Onboarding", "New hires have complete and approved employment documentation", 1, "Employee Onboarding"], ["HR-03", "Human Resources & Payroll", "Employee Offboarding", "Departures trigger timely access revocation and asset recovery", 1, "Employee Offboarding"], ["HR-04", "Human Resources & Payroll", "Payroll Processing", "Payroll is reconciled with employee records and independently reviewed", 1, "Payroll Processing"], ["HR-05", "Human Resources & Payroll", "Variable Compensation", "Bonuses and commissions are approved and correctly processed", 1, "Variable Compensation"], ["HR-06", "Human Resources & Payroll", "Mandatory Training", "Mandatory training completion is monitored and followed up", 1, "Mandatory Training"], ["IT-02", "IT & Information Security", "Endpoint Security", "Devices comply with Group security requirements; exceptions are remediated", 1, "Endpoint Security"], ["IT-03", "IT & Information Security", "IT Asset Management", "IT assets are inventoried and reconciled with assignments and physical assets", 1, "IT Asset Management"], ["IT-04", "IT & Information Security", "Physical IT Security", "Physical access to IT infrastructure is restricted", 1, "Physical IT Security"], ["PR-01", "Procurement & P2P", "Supplier Selection", "Suppliers are selected through a competitive and documented process", 1, "Supplier Selection"], ["PR-02", "Procurement & P2P", "Supplier Master Data", "Supplier creation and bank detail changes are independently verified and approved", 1, "Supplier Master Data"], ["PR-03", "Procurement & P2P", "Purchase Authorization", "Purchases are approved before commitment in line with Delegation of Authority", 1, "Purchase Authorization"], ["PR-04", "Procurement & P2P", "Invoice Processing", "Invoices are matched with approved orders and evidence of receipt or service", 1, "3 way Match"], ["PR-05", "Procurement & P2P", "Payment Processing", "Supplier payments are reviewed and authorized before execution", 1, "Payment Processing"], ["PR-06", "Procurement & P2P", "Supplier Management", "Strategic Suppliers are identified and their performance is reviewed and discussed", 1, "Supplier Management"], ["PR-07", "Procurement & P2P", "Supplier Management", "Suppliers agree with our code of business conduct", 1, "Code Of Conduc"], ["PS-01", "Professional Services", "Project Governance", "Projects have approved contracts and appropriate governance", 1, "Project Governance"], ["PS-02", "Professional Services", "Change Management", "Changes in project scope are approved before execution", 1, "Change Management"], ["PS-03", "Professional Services", "Project Acceptance", "Deliverables and customer acceptance are documented", 1, "Project Acceptance"], ["OTC-01", "Revenue & Order-to-Cash", "Contract Management", "Customer contracts and commercial commitments are approved and documented", 1, "Contract Management"], ["OTC-02", "Revenue & Order-to-Cash", "Revenue Recognition", "Revenue is recognized according to contracts and accounting policies", 1, "Revenue Recognition"], ["OTC-03", "Revenue & Order-to-Cash", "Billing & Collection", "Customer invoices are accurate and collections are monitored", 1, "Billing & Collection"], ["TE-01", "Travel & Expenses", "Expense Approval", "Employee expenses are supported, business-related and approved", 1, "Expense Approval"], ["TE-02", "Travel & Expenses", "Travel Authorization", "Business travel is authorized", 1, "Travel Authorization"], ["TE-03", "Travel & Expenses", "Expense Compliance", "Expenses reimbursed are compliant with the policy (limits, classification and duplicates are checked)", 1, "Expense Compliance"]];
+function buRepoSeed() { return BU_REPO_SEED.map(function (r) { return { id: 'bur_' + r[0], code: r[0], domain: r[1], process: r[2], name: r[5] || r[2], objective: r[3], key: !!r[4] }; }); }
 function buDomId(domain) { return 'bud_' + String(domain || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
 function buDomOf(id) { var r = (S.buRepo || []).find(function (x) { return buDomId(x.domain) === id; }); return r ? r.domain : ''; }
 function demoSeed() {
@@ -823,17 +831,15 @@ function demoSeed() {
   // Audits de BU : programme commun (référentiel BU), résultats fictifs par BU
   // P = Pass, F = Fail, D = non en place, - = non couvert par l'audit de cette BU
   var repoSeed = buRepoSeed(), codes = repoSeed.map(function (r) { return r.code; });
-  var buRes = { a3: {}, a7: {}, a8: {}, a9: {} };
-  var spec = {
-    a3: 'PFPPPPFPPPPPFPPFPFPPFPPPPPPPPPPPPPPP', a7: 'PPPPFPPPFPPPPPPPPPPFPPPPPFPPPPPPPPPP',
-    a8: 'FPPFPPPFPPPPPPFPPPPPFPPPPFPPPFPPPPPP', a9: 'PFPFPPFPPPPPDPPPPFPPPPPPPPPPPPPPPPPP'
+  var buEx = {
+    a3: { F: ['ACC-01', 'PR-02', 'HR-06', 'IT-03', 'HR-04'], D: [], N: [] },
+    a7: { F: ['ACC-03', 'PR-05', 'IT-02', 'HR-06'], D: [], N: ['PR-01', 'HR-05', 'PS-01', 'FAC-01'] },
+    a8: { F: ['PR-02', 'PR-04', 'IT-03', 'HR-03', 'ACC-02', 'OTC-03', 'FAC-01'], D: [], N: ['HR-06', 'TE-01', 'IT-04', 'TE-03', 'CS-01'] },
+    a9: { F: ['PR-02', 'PR-04', 'ACC-01', 'HR-06'], D: ['HR-01'], N: ['TRE-01', 'CS-03', 'HR-02'] }
   };
-  Object.keys(spec).forEach(function (aid) { codes.forEach(function (c, i) { buRes[aid][c] = spec[aid].charAt(i) || 'P'; }); });
-  // BU Roumanie ne couvre pas tous les contrôles non clés
-  ['HR-06', 'FAC-02', 'TE-03', 'CS-01', 'IT-04', 'TE-01'].forEach(function (c) { buRes.a8[c] = '-'; });
-  ['PR-01', 'HR-05', 'PS-01', 'FAC-01'].forEach(function (c) { buRes.a7[c] = '-'; });
-  ['TRE-01', 'CS-03', 'HR-02'].forEach(function (c) { buRes.a9[c] = '-'; });
-  var buAct = { a3: { 'PR-02': ['Mettre en place la double vérification des RIB fournisseurs', '2026-09-30', '2026-09-12'], 'IT-01': ['Revoir les accès applicatifs', '2026-12-31', ''] }, a7: { 'ACC-03': ['Planifier la revue trimestrielle des accès financiers', '2026-12-31', ''] }, a8: { 'PR-02': ['Contrôle indépendant des changements de coordonnées bancaires', '2026-06-30', ''] } };
+  var buRes = {};
+  Object.keys(buEx).forEach(function (aid) { buRes[aid] = {}; codes.forEach(function (c) { buRes[aid][c] = buEx[aid].N.indexOf(c) >= 0 ? '-' : buEx[aid].D.indexOf(c) >= 0 ? 'D' : buEx[aid].F.indexOf(c) >= 0 ? 'F' : 'P'; }); });
+  var buAct = { a3: { 'PR-02': ['Mettre en place la double vérification des RIB fournisseurs', '2026-09-30', '2026-09-12'], 'IT-03': ['Réconcilier l\'inventaire IT avec les affectations', '2026-12-31', ''] }, a7: { 'ACC-03': ['Planifier la revue trimestrielle des accès financiers', '2026-12-31', ''] }, a8: { 'PR-02': ['Contrôle indépendant des changements de coordonnées bancaires', '2026-06-30', ''] } };
   Object.keys(buRes).forEach(function (aid) {
     var d = emptyAuditData(); full(d); var k = 0;
     repoSeed.forEach(function (rp) {
@@ -843,7 +849,7 @@ function demoSeed() {
       if (r !== 'D') d.tests.push({ id: id + 't', code: 'T' + k, desc: 'Test de ' + rp.process.toLowerCase(), controlIds: [id], result: r === 'P' ? 'Pass' : 'Fail' });
       var ac = (buAct[aid] || {})[rp.code];
       if (ac) {
-        d.findings.push({ id: id + 'f', code: 'F' + (d.findings.length + 1), title: rp.process + ' : défaillance', desc: '', type: r === 'D' ? 'design' : 'operating', level: 'medium', controlIds: [id] });
+        d.findings.push({ id: id + 'f', code: 'F' + (d.findings.length + 1), title: (rp.name || rp.process) + ' : défaillance', desc: '', type: r === 'D' ? 'design' : 'operating', level: 'moderate', controlIds: [id] });
         actions.push({ id: id + 'a', title: ac[0], owner: owners[0][0], ownerEmail: owners[0][1], due: ac[1], status: ac[2] ? 'closed' : 'open', closedAt: ac[2], auditId: aid, findingId: id + 'f', level: '', controlIds: [], comment: '', reminders: [] });
       }
     });

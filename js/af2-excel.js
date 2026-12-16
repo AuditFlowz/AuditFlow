@@ -8,11 +8,11 @@
 var XL_CTRL_HEAD = ['Processus', 'Sous-processus', 'Risk #', 'Risk description', 'Control #', 'Existant (Oui/Non)',
   'Control description', 'Owner', 'Type', 'Fréquence'];
 var XL_TEST_HEAD = ['Test #', 'Description du test', 'Contrôles couverts (Control # séparés par ;)', 'Résultat (Pass/Fail)'];
-var XL_FIND_HEAD = ['Finding #', 'Intitulé', 'Constat', 'Type (Design/Operating)', 'Niveau (High/Medium/Low)', 'Contrôles concernés (Control # séparés par ;)'];
+var XL_FIND_HEAD = ['Finding #', 'Intitulé', 'Constat', 'Type (Design/Operating)', 'Niveau (Severe/Significant/Moderate/Low)', 'Contrôles concernés (Control # séparés par ;)'];
 var XL_ACT_HEAD = ['Finding #', 'Action', 'Owner', 'E-mail owner', 'Échéance (YYYYQQ)', 'Statut (Ouverte/Clôturée)', 'Date de clôture', 'Commentaire'];
 var XL_RESULT = { pass: 'Pass', passed: 'Pass', reussi: 'Pass', ok: 'Pass', conforme: 'Pass', effectif: 'Pass', fail: 'Fail', failed: 'Fail', echec: 'Fail', ko: 'Fail', non_conforme: 'Fail', ineffectif: 'Fail' };
 var XL_FTYPE = { design: 'design', conception: 'design', operating: 'operating', operating_effectiveness: 'operating', fonctionnement: 'operating', efficacite: 'operating', effectiveness: 'operating' };
-var XL_LEVEL = { high: 'high', haut: 'high', eleve: 'high', elevee: 'high', critique: 'high', medium: 'medium', moyen: 'medium', moyenne: 'medium', low: 'low', faible: 'low', bas: 'low' };
+var XL_LEVEL = { severe: 'severe', severe_: 'severe', critique: 'severe', critical: 'severe', significant: 'significant', significatif: 'significant', important: 'significant', moderate: 'moderate', modere: 'moderate', high: 'significant', haut: 'significant', eleve: 'significant', elevee: 'significant', medium: 'moderate', moyen: 'moderate', moyenne: 'moderate', low: 'low', faible: 'low', bas: 'low' };
 
 function xlBar() {
   if (!canEdit()) return '';
@@ -45,7 +45,7 @@ function xlTemplate(a, d) {
   }));
   var lists = [['Processus', '', 'Risk #', 'Risque URD', '', 'Existant', '', 'Type', '', 'Fréquence', '', 'Résultat test', '', 'Type finding', '', 'Niveau finding']];
   for (var i = 0; i < n; i++) {
-    lists.push([procs[i] || '', '', risks[i] ? risks[i][0] : '', risks[i] ? risks[i][1] : '', '', ['Oui', 'Non'][i] || '', '', AF2.CTYPES[i] || '', '', AF2.FREQS[i] || '', '', ['Pass', 'Fail'][i] || '', '', ['Design', 'Operating'][i] || '', '', ['High', 'Medium', 'Low'][i] || '']);
+    lists.push([procs[i] || '', '', risks[i] ? risks[i][0] : '', risks[i] ? risks[i][1] : '', '', ['Oui', 'Non'][i] || '', '', AF2.CTYPES[i] || '', '', AF2.FREQS[i] || '', '', ['Pass', 'Fail'][i] || '', '', ['Design', 'Operating'][i] || '', '', ['Severe', 'Significant', 'Moderate', 'Low'][i] || '']);
   }
   var help = [
     ['AuditFlow — modèle d\'import : contrôles, tests, résultats et findings'], [''],
@@ -57,7 +57,7 @@ function xlTemplate(a, d) {
     ['Onglet « Tests » : une ligne par test. Un test peut couvrir plusieurs contrôles (Control # séparés par ;).'],
     ['  • Résultat : Pass ou Fail (vide = pas encore testé ; une cellule vide à l\'import ne remplace pas un résultat déjà saisi).'],
     ['Onglet « Findings » : une ligne par finding.'],
-    ['  • Finding # et Intitulé sont obligatoires. Type : Design ou Operating. Niveau : High, Medium ou Low (Medium si vide).'],
+    ['  • Finding # et Intitulé sont obligatoires. Type : Design ou Operating. Niveau : Severe, Significant, Moderate ou Low (Moderate si vide).'],
     ['  • Contrôles concernés : Control # séparés par ; (ils doivent exister dans l\'onglet « Contrôles » ou dans l\'outil).'],
     [''],
     ['À l\'import : un Control #, Test # ou Finding # déjà présent dans l\'outil est mis à jour, sinon il est ajouté.'],
@@ -194,9 +194,9 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
     if (!title) errs.push('intitulé manquant');
     if (code && seenF[code.toLowerCase()]) errs.push('Finding # « ' + code + ' » en double dans le fichier');
     if (errs.length) { res.errors.push(line + ' : ' + errs.join(', ')); return; }
-    var type = tv ? XL_FTYPE[slug(tv)] : 'operating', level = lv ? XL_LEVEL[slug(lv)] : 'medium';
+    var type = tv ? XL_FTYPE[slug(tv)] : 'operating', level = lv ? XL_LEVEL[slug(lv)] : 'moderate';
     if (tv && !type) { res.warnings.push(line + ' : type « ' + tv + ' » non reconnu (Operating par défaut)'); type = 'operating'; }
-    if (lv && !level) { res.warnings.push(line + ' : niveau « ' + lv + ' » non reconnu (Medium par défaut)'); level = 'medium'; }
+    if (lv && !level) { res.warnings.push(line + ' : niveau « ' + lv + ' » non reconnu (Moderate par défaut)'); level = 'moderate'; }
     var ids = [], unknown = [];
     ctl.split(/[;,\n]+/).map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (c) { var id = codeToId[c.toLowerCase()]; if (id) { if (ids.indexOf(id) < 0) ids.push(id); } else unknown.push(c); });
     if (unknown.length) res.warnings.push(line + ' : Control # inconnu(s) ignoré(s) : ' + unknown.join(', '));
