@@ -40,7 +40,7 @@ var PROCESS_REFERENTIAL = [
 ];
 var DOMAIN_ORDER = ['Governance', 'Edition (Factory)', 'Deployment & Support', 'Distribution', 'Support Functions'];
 
-var S = { mode: 'sp', user: null, users: [], risks: [], processes: [], plan: [], actions: [], auditData: {} };
+var S = { mode: 'sp', user: null, users: [], risks: [], processes: [], plan: [], actions: [], committees: [], buRepo: [], auditData: {} };
 
 // ── Utilitaires ────────────────────────────────────────────────────
 function esc(s) {
@@ -191,6 +191,17 @@ var MAP = {
         category: f.category || '', opinion: f.opinion || '', manualStatus: f.manual_status || '', closedAt: f.closed_at || '', v1Id: f.v1_id || '' };
     }
   },
+  committees: {
+    list: 'AF2_Config',
+    to: function (c) { return { Title: 'Comité ' + c.date, value_json: JSON.stringify({ kind: 'committee', date: c.date, label: c.label || '' }) }; },
+    from: function (f) { var v = jparse(f.value_json, {}); return (v && v.kind === 'committee' && f.af_id && v.date) ? { id: f.af_id, date: v.date, label: v.label || '' } : null; }
+  },
+  // Référentiel de contrôles des audits de BU (programme commun) — stocké dans AF2_Config
+  buRepo: {
+    list: 'AF2_Config',
+    to: function (c) { return { Title: 'BU ' + c.code, value_json: JSON.stringify({ kind: 'burepo', code: c.code, domain: c.domain, process: c.process, objective: c.objective, key: c.key ? 1 : 0 }) }; },
+    from: function (f) { var v = jparse(f.value_json, {}); return (v && v.kind === 'burepo' && f.af_id && v.code) ? { id: f.af_id, code: v.code, domain: v.domain || '', process: v.process || '', objective: v.objective || '', key: !!v.key } : null; }
+  },
   actions: {
     list: 'AF2_Actions',
     to: function (a) {
@@ -328,6 +339,9 @@ var Store = {
     var keys = ['processes', 'risks', 'plan', 'actions'];
     var res = await Promise.all(keys.map(function (k) { return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); Store.err = 'Lecture impossible de ' + MAP[k].list + ' : ' + cleanErr(e); return []; }); }));
     keys.forEach(function (k, i) { S[k] = res[i].map(function (r) { return MAP[k].from(r.fields); }).filter(function (x) { return x.id; }); });
+    S.committees = []; S.buRepo = [];
+    try { var cf = await listItems('AF2_Config'); S.committees = cf.map(function (r) { return MAP.committees.from(r.fields); }).filter(Boolean); S.buRepo = cf.map(function (r) { return MAP.buRepo.from(r.fields); }).filter(Boolean); }
+    catch (e) { console.warn('[AF2] config', e.message); }
     var al = S.userAlias || {};
     S.plan.forEach(function (a) { var sn = {}; a.auditors = (a.auditors || []).map(function (x) { return al[x] || x; }).filter(function (x) { return sn[x] ? false : (sn[x] = 1); }); });
     var ad = [];
@@ -340,15 +354,17 @@ var Store = {
         tests: jparse(f.tests_json, []), findings: jparse(f.findings_json, []) });
     });
   },
-  DEMO_KEY: 'AF2_DEMO_V5',
+  DEMO_KEY: 'AF2_DEMO_V7',
   _demoLoad: function () {
     var raw = jparse(localStorage.getItem(Store.DEMO_KEY), null) || demoSeed();
     Object.assign(S, raw);
+    if (!raw.committees) { var cyr = new Date().getFullYear(); S.committees = [{ id: 'cm_d1', date: cyr + '-03-18', label: "Comité d'audit" }, { id: 'cm_d2', date: cyr + '-09-23', label: "Comité d'audit" }]; }
+    if (!raw.buRepo) S.buRepo = buRepoSeed();
     Object.keys(S.auditData).forEach(function (k) { normAuditData(S.auditData[k]); });
     S.user = S.users[0];
   },
   _demoPersist: function () {
-    localStorage.setItem(Store.DEMO_KEY, JSON.stringify({ users: S.users, risks: S.risks, processes: S.processes, plan: S.plan, actions: S.actions, auditData: S.auditData }));
+    localStorage.setItem(Store.DEMO_KEY, JSON.stringify({ users: S.users, risks: S.risks, processes: S.processes, plan: S.plan, actions: S.actions, committees: S.committees, buRepo: S.buRepo, auditData: S.auditData }));
   },
   save: async function (kind, obj) {
     var arr = S[kind], i = arr.findIndex(function (x) { return x.id === obj.id; });
@@ -712,6 +728,11 @@ var Migration = {
 // ═══════════════════════════════════════════════════════════════════
 //  JEU DE DÉMONSTRATION
 // ═══════════════════════════════════════════════════════════════════
+// Référentiel BU : [code, domaine, process, objectif, clé(1/0)]
+var BU_REPO_SEED = [["PR-01", "Procurement & P2P", "Supplier Selection", "Suppliers are selected through a competitive and documented process", 0], ["PR-02", "Procurement & P2P", "Supplier Master Data", "Supplier creation and bank detail changes are independently verified and approved", 1], ["PR-03", "Procurement & P2P", "Purchase Authorization", "Purchases are approved before commitment in line with Delegation of Authority", 1], ["PR-04", "Procurement & P2P", "Invoice Processing", "Invoices are matched with approved orders and evidence of receipt or service", 1], ["PR-05", "Procurement & P2P", "Payment Processing", "Supplier payments are reviewed and authorized before execution", 1], ["PR-06", "Procurement & P2P", "Procurement Monitoring", "Procurement exceptions are identified, reviewed and resolved", 0], ["ACC-01", "Accounting & Financial Reporting", "Journal Entries", "Manual journal entries are supported, reviewed and approved", 1], ["ACC-02", "Accounting & Financial Reporting", "Bank Reconciliation", "Bank accounts are reconciled and differences resolved", 1], ["ACC-03", "Accounting & Financial Reporting", "Financial System Access", "Financial system access is authorized and periodically reviewed", 1], ["ACC-04", "Accounting & Financial Reporting", "Fixed Assets", "Fixed assets are inventoried and reconciled with accounting records", 0], ["TRE-01", "Cash & Treasury", "Bank Account Management", "Bank accounts and authorized signatories are maintained and reviewed", 1], ["TRE-02", "Cash & Treasury", "Cash Disbursement", "Cash disbursements are authorized with segregation of duties", 1], ["HR-01", "Human Resources & Payroll", "Recruitment", "Recruitment and compensation offers are documented and approved", 0], ["HR-02", "Human Resources & Payroll", "Employee Onboarding", "New hires have complete and approved employment documentation", 0], ["HR-03", "Human Resources & Payroll", "Employee Offboarding", "Departures trigger timely access revocation and asset recovery", 1], ["HR-04", "Human Resources & Payroll", "Payroll Processing", "Payroll is reconciled with employee records and independently reviewed", 1], ["HR-05", "Human Resources & Payroll", "Variable Compensation", "Bonuses and commissions are approved and correctly processed", 0], ["HR-06", "Human Resources & Payroll", "Mandatory Training", "Mandatory training completion is monitored and followed up", 0], ["IT-01", "IT & Information Security", "Logical Access Management", "System access is granted, changed and revoked based on authorization", 1], ["IT-02", "IT & Information Security", "Endpoint Security", "Devices comply with Group security requirements; exceptions are remediated", 1], ["IT-03", "IT & Information Security", "IT Asset Management", "IT assets are inventoried and reconciled with assignments and physical assets", 1], ["IT-04", "IT & Information Security", "Physical IT Security", "Physical access to IT infrastructure is restricted", 1], ["TE-01", "Travel & Expenses", "Expense Approval", "Employee expenses are supported, business-related and approved", 1], ["TE-02", "Travel & Expenses", "Travel Authorization", "Business travel is authorized and compliant with travel requirements", 0], ["TE-03", "Travel & Expenses", "Expense Compliance", "Expense limits, classification and duplicates are checked", 0], ["FAC-01", "Facilities", "Physical Access Management", "Premises access is authorized, reviewed and revoked", 1], ["FAC-02", "Facilities", "Facilities Cost Management", "Office capacity and utilization are monitored for cost optimization", 0], ["OTC-01", "Revenue & Order-to-Cash", "Contract Management", "Customer contracts and commercial commitments are approved and documented", 1], ["OTC-02", "Revenue & Order-to-Cash", "Revenue Recognition", "Revenue is recognized according to contracts and accounting policies", 1], ["OTC-03", "Revenue & Order-to-Cash", "Billing & Collection", "Customer invoices are accurate and collections are monitored", 1], ["PS-01", "Professional Services", "Project Governance", "Projects have approved contracts and appropriate governance", 0], ["PS-02", "Professional Services", "Change Management", "Changes in project scope are approved before execution", 1], ["PS-03", "Professional Services", "Project Acceptance", "Deliverables and customer acceptance are documented", 1], ["CS-01", "Customer Support", "Support Entitlement", "Support access is consistent with customer contractual entitlements", 0], ["CS-02", "Customer Support", "SLA Management", "Support performance against contractual SLAs is monitored", 1], ["CS-03", "Customer Support", "Customer Escalation", "Significant customer issues are escalated, monitored and resolved", 1]];
+function buRepoSeed() { return BU_REPO_SEED.map(function (r) { return { id: 'bur_' + r[0], code: r[0], domain: r[1], process: r[2], objective: r[3], key: !!r[4] }; }); }
+function buDomId(domain) { return 'bud_' + String(domain || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
+function buDomOf(id) { var r = (S.buRepo || []).find(function (x) { return buDomId(x.domain) === id; }); return r ? r.domain : ''; }
 function demoSeed() {
   var P = function (n) { return 'pr_' + slug(n); };
   var users = [
@@ -733,7 +754,10 @@ function demoSeed() {
     { id: 'a6', type: 'Process', title: 'Cybersecurity 2025', year: 2025, period: 'Q4', auditors: ['am', 'ne'], processIds: [P('Cybersecurity & Data Management')], opinion: 'some', closedAt: '2025-12-05' },
     { id: 'a1', type: 'Process', title: 'Group Treasury 2026', year: 2026, period: 'Q3', auditors: ['ne'], processIds: [P('Treasury & Tax')], opinion: 'some', closedAt: '2026-10-15' },
     { id: 'a2', type: 'Process', title: 'SaaS Deployment 2026', year: 2026, period: 'Q4', auditors: ['am'], processIds: [P('Product Deployment')], opinion: '' },
-    { id: 'a3', type: 'BU', title: 'SBS India 2026', year: 2026, period: 'Q4', auditors: ['ne', 'am'], processIds: [], bu: 'SBS – India', opinion: '' },
+    { id: 'a3', type: 'BU', title: 'BU Maroc 2026', year: 2026, period: 'Q2', auditors: ['ne', 'am'], processIds: [], bu: 'Maroc', opinion: 'some' },
+    { id: 'a7', type: 'BU', title: 'BU UK 2025', year: 2025, period: 'Q1', auditors: ['am'], processIds: [], bu: 'UK', opinion: 'major' },
+    { id: 'a8', type: 'BU', title: 'BU Roumanie 2025', year: 2025, period: 'Q3', auditors: ['ne'], processIds: [], bu: 'Roumanie', opinion: 'some' },
+    { id: 'a9', type: 'BU', title: 'BU Bulgarie 2026', year: 2026, period: 'Q4', auditors: ['am', 'ne'], processIds: [], bu: 'Bulgarie', opinion: '' },
     { id: 'a4', type: 'Process', title: 'Customer Experience 2027', year: 2027, period: 'Q1', auditors: ['ne'], processIds: [P('Customer Experience')], opinion: '' },
     { id: 'a5', type: 'Other', title: 'URD – Facteurs de risques', year: 2026, period: 'Q4', auditors: ['pm'], processIds: [], category: 'Risk Management', manualStatus: 'done', opinion: '' }
   ].map(function (a) { a.bu = a.bu || ''; a.category = a.category || ''; a.manualStatus = a.manualStatus || ''; a.closedAt = a.closedAt || ''; return a; });
@@ -796,6 +820,35 @@ function demoSeed() {
     { t: 'Données non classifiées', type: 'design', level: 'low', c: [6], acts: [['Déployer la politique de classification', '2026-09-30', '2026-09-30', 2]] },
     { t: 'Alertes SOC non traitées', type: 'operating', level: 'medium', c: [7], acts: [['Revoir les règles d\'escalade du SOC', '2026-03-31', '2026-02-27', 3]] }
   ]);
+  // Audits de BU : programme commun (référentiel BU), résultats fictifs par BU
+  // P = Pass, F = Fail, D = non en place, - = non couvert par l'audit de cette BU
+  var repoSeed = buRepoSeed(), codes = repoSeed.map(function (r) { return r.code; });
+  var buRes = { a3: {}, a7: {}, a8: {}, a9: {} };
+  var spec = {
+    a3: 'PFPPPPFPPPPPFPPFPFPPFPPPPPPPPPPPPPPP', a7: 'PPPPFPPPFPPPPPPPPPPFPPPPPFPPPPPPPPPP',
+    a8: 'FPPFPPPFPPPPPPFPPPPPFPPPPFPPPFPPPPPP', a9: 'PFPFPPFPPPPPDPPPPFPPPPPPPPPPPPPPPPPP'
+  };
+  Object.keys(spec).forEach(function (aid) { codes.forEach(function (c, i) { buRes[aid][c] = spec[aid].charAt(i) || 'P'; }); });
+  // BU Roumanie ne couvre pas tous les contrôles non clés
+  ['HR-06', 'FAC-02', 'TE-03', 'CS-01', 'IT-04', 'TE-01'].forEach(function (c) { buRes.a8[c] = '-'; });
+  ['PR-01', 'HR-05', 'PS-01', 'FAC-01'].forEach(function (c) { buRes.a7[c] = '-'; });
+  ['TRE-01', 'CS-03', 'HR-02'].forEach(function (c) { buRes.a9[c] = '-'; });
+  var buAct = { a3: { 'PR-02': ['Mettre en place la double vérification des RIB fournisseurs', '2026-09-30', '2026-09-12'], 'IT-01': ['Revoir les accès applicatifs', '2026-12-31', ''] }, a7: { 'ACC-03': ['Planifier la revue trimestrielle des accès financiers', '2026-12-31', ''] }, a8: { 'PR-02': ['Contrôle indépendant des changements de coordonnées bancaires', '2026-06-30', ''] } };
+  Object.keys(buRes).forEach(function (aid) {
+    var d = emptyAuditData(); full(d); var k = 0;
+    repoSeed.forEach(function (rp) {
+      var r = buRes[aid][rp.code]; if (r === '-') return;
+      var id = aid + '_bc' + (k++);
+      d.controls.push(normControl({ id: id, processId: buDomId(rp.domain), subProcess: rp.process, code: rp.code, desc: rp.objective, existing: r !== 'D', riskId: '' }));
+      if (r !== 'D') d.tests.push({ id: id + 't', code: 'T' + k, desc: 'Test de ' + rp.process.toLowerCase(), controlIds: [id], result: r === 'P' ? 'Pass' : 'Fail' });
+      var ac = (buAct[aid] || {})[rp.code];
+      if (ac) {
+        d.findings.push({ id: id + 'f', code: 'F' + (d.findings.length + 1), title: rp.process + ' : défaillance', desc: '', type: r === 'D' ? 'design' : 'operating', level: 'medium', controlIds: [id] });
+        actions.push({ id: id + 'a', title: ac[0], owner: owners[0][0], ownerEmail: owners[0][1], due: ac[1], status: ac[2] ? 'closed' : 'open', closedAt: ac[2], auditId: aid, findingId: id + 'f', level: '', controlIds: [], comment: '', reminders: [] });
+      }
+    });
+    auditData[aid] = d;
+  });
   var d1 = emptyAuditData();
   d1.steps.forEach(function (s, i) { s.status = i < 5 ? 'done' : 'wip'; });
   d1.steps[4].review = { comment: 'Rapport revu, opinion confirmée.', by: 'Philippe Massard', date: '2026-10-15', validated: true };

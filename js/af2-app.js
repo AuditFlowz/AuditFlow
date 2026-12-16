@@ -5,7 +5,7 @@ var UI = {
   view: 'dashboard', auditId: null, step: 0,
   f: { year: String(new Date().getFullYear()), auditor: '' },
   af: { status: 'open', source: '', audit: '', level: '', due: [], q: '' }, afdOpen: false,
-  rm: { latest: true, open: {}, filter: 'all', sel: '', onlyCtrl: true }, pc: { sel: [], open: false },
+  rm: { latest: true, open: {}, filter: 'all', sel: '', onlyCtrl: true }, mtab: 'table', mm: 'gross', mmSel: '', pc: { sel: [], open: false },
   rtab: 'chain', sel: {},
   migPrep: null
 };
@@ -16,7 +16,7 @@ function findUser(id) { var al = S.userAlias || {}; id = al[id] || id; return S.
 function userName(id) { var u = findUser(id); return u ? u.name : id; }
 function userInit(id) { var u = findUser(id); return u ? (u.initials || initials(u.name)) : initials(id); }
 function procById(id) { return S.processes.find(function (x) { return x.id === id; }); }
-function procName(id) { var p = procById(id); return p ? p.name : (id || 'Sans process'); }
+function procName(id) { var p = procById(id); return p ? p.name : (String(id).indexOf('bud_') === 0 ? (buDomOf(id) || id) : (id || 'Sans process')); }
 function riskById(id) { return S.risks.find(function (x) { return x.id === id; }); }
 function auditById(id) { return S.plan.find(function (a) { return a.id === id; }); }
 function $(id) { return document.getElementById(id); }
@@ -71,9 +71,12 @@ function opts(arr, val, empty) {
 //  NAVIGATION
 // ═══════════════════════════════════════════════════════════════════
 var ICONS = {
+  bu: '<path d="M3 21V8l6-4v17M9 21V11h6v10M15 21V6l6 3v12M3 21h18"/>',
   dashboard: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
   plan: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   risks: '<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  design: '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>',
+  operating: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
   matrix: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
   procs: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>',
   actions: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
@@ -82,7 +85,7 @@ var ICONS = {
 };
 function svgIcon(k) { return '<svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[k] || '') + '</svg>'; }
 var NAV = [
-  { k: 'dashboard', l: 'Tableau de bord' }, { k: 'plan', l: "Plan d'audit" }, { k: 'matrix', l: 'Matrice des risques' }, { k: 'risks', l: 'Risques & contrôles' }, { k: 'procs', l: 'Process & contrôles' },
+  { k: 'dashboard', l: 'Tableau de bord' }, { k: 'plan', l: "Plan d'audit" }, { k: 'matrix', l: 'Matrice des risques' }, { k: 'procs', l: 'Process & contrôles' }, { k: 'bu', l: 'BU Controls' },
   { k: 'actions', l: "Plans d'action" }, { k: 'report', l: 'Reporting comité' }, { k: 'settings', l: 'Paramètres', push: true }
 ];
 function renderNav() {
@@ -96,11 +99,12 @@ function renderNav() {
     (S.mode === 'sp' ? '<button type="button" class="lb" data-act="logout" title="Se déconnecter">↗</button>' : '');
 }
 function go(view, extra) {
+  if (view === 'risks') view = 'matrix';
   UI.view = view; if (extra) Object.assign(UI, extra); render(); window.scrollTo(0, 0);
 }
 function render() {
   renderNav();
-  var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, risks: vRisks, matrix: vMatrixPage, procs: vProcCtrl, report: vReport, settings: vSettings }[UI.view] || vDashboard;
+  var v = { dashboard: vDashboard, plan: vPlan, audit: vAudit, actions: vActions, matrix: vMatrixPage, procs: vProcCtrl, bu: vBU, report: vReport, settings: vSettings }[UI.view] || vDashboard;
   $('vc').innerHTML = (S.mode === 'demo' ? '<div class="demo-bar">Mode démonstration — données fictives enregistrées uniquement dans ce navigateur</div>' : '') +
     (Store.err ? '<div class="errbar" role="alert"><b>⚠ Sauvegarde</b><span class="grow">' + esc(Store.err) + '</span><button type="button" class="bs sm" data-act="diag-go">Diagnostiquer</button></div>' : '') + v();
 }
@@ -170,32 +174,56 @@ function vDashboard() {
 //  2. PLAN D'AUDIT
 // ═══════════════════════════════════════════════════════════════════
 var MONTHS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+function yearFrac(iso, Y) { var p = iso.split('-'); return (Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC(Y, 0, 1)) / (Date.UTC(Y + 1, 0, 1) - Date.UTC(Y, 0, 1)); }
 function vPlan() {
   var all = S.plan.slice();
   var cy = +today().slice(0, 4), YEARS = [cy - 1, cy, cy + 1];
   if (YEARS.indexOf(UI.planYear) < 0) UI.planYear = cy;
   var Y = UI.planYear, outside = all.filter(function (a) { return YEARS.indexOf(+a.year) < 0; }).length;
   var list = all.filter(function (a) { return +a.year === Y; }).sort(function (a, b) { return (a.period || 'Q0').localeCompare(b.period || 'Q0') || a.title.localeCompare(b.title); });
-  var h = pageHead('Plan d\'audit', 'Planning des missions par trimestre', canEdit() ? '<button type="button" class="bp" data-act="plan-new">+ Nouvelle mission</button>' : '');
+  var cms = (S.committees || []).filter(function (c) { return c.date && +c.date.slice(0, 4) === Y; }).sort(function (a, b) { return a.date.localeCompare(b.date); });
+  var h = pageHead('Plan d\'audit', 'Planning des missions et comités d\'audit', canEdit() ? '<button type="button" class="bs cmb" data-act="cm-new">◆ Fixer un comité</button><button type="button" class="bp" data-act="plan-new">+ Nouvelle mission</button>' : '');
   var nb = list.filter(function (a) { return a.type !== 'Other'; }).length;
   h += '<div class="tlbar"><div class="ytabs" role="tablist">' + YEARS.map(function (y) { return '<button type="button" role="tab" class="yt' + (y === Y ? ' sel' : '') + '" data-act="plan-year" data-y="' + y + '">' + y + '</button>'; }).join('') + '</div>' +
-    '<span class="muted sm">' + list.length + ' mission(s) · ' + nb + ' avec workflow' + (outside ? ' · ' + outside + ' hors ' + YEARS[0] + '–' + YEARS[2] : '') + '</span><span class="grow"></span>' +
-    '<span class="tlg"><i class="lg-todo"></i>Non démarré</span><span class="tlg"><i class="lg-wip"></i>En cours</span><span class="tlg"><i class="lg-done"></i>Fait</span><span class="tlg"><i class="lg-now"></i>Aujourd\'hui</span></div>';
-  h += '<div class="card tlc"><div class="tlw"><div class="tl">';
+    '<span class="muted sm">' + list.length + ' mission(s) · ' + nb + ' avec workflow' + (outside ? ' · ' + outside + ' hors ' + YEARS[0] + '–' + YEARS[2] : '') + '</span>' +
+    (cms.length ? '<span class="cmchips">' + cms.map(function (c) { return '<span class="cmchip">◆ ' + esc(c.label || 'Comité') + ' ' + shortDate(c.date) + '</span>'; }).join('') + '</span>' : '') + '<span class="grow"></span>' +
+    '<span class="tlg"><i class="lg-todo"></i>Non démarré</span><span class="tlg"><i class="lg-wip"></i>En cours</span><span class="tlg"><i class="lg-done"></i>Fait</span><span class="tlg"><i class="lg-cm"></i>Comité</span><span class="tlg"><i class="lg-now"></i>Aujourd\'hui</span></div>';
+  h += '<div class="card tlc"><div class="tlw"><div class="tl tl-c14">';
   h += '<div class="tl-row hd"><div class="tl-name">Mission</div>' + [1, 2, 3, 4].map(function (q) { return '<div class="tl-q">Q' + q + ' ' + Y + '</div>'; }).join('') + '</div>';
   h += '<div class="tl-row hd"><div class="tl-name"></div>' + MONTHS.map(function (m, i) { return '<div class="tl-m' + (i % 3 === 0 ? ' q' : '') + '">' + m + '</div>'; }).join('') + '</div>';
+  h += '<div class="tl-row cmr"><div class="tl-name">Comités d\'audit</div><div class="tl-cmo">' + cms.map(function (c) {
+    var f = yearFrac(c.date, Y);
+    return '<' + (canEdit() ? 'button type="button" data-act="cm-edit" data-id="' + c.id + '"' : 'span') + ' class="tl-cmk' + (f > 0.86 ? ' rt' : '') + '" style="left:' + (f * 100).toFixed(3) + '%" title="' + esc((c.label || 'Comité') + ' — ' + fmtDate(c.date)) + '"><i></i><b>' + shortDate(c.date).slice(0, 5) + '</b></' + (canEdit() ? 'button' : 'span') + '>';
+  }).join('') + '</div></div>';
   if (!list.length) h += '<div class="empty">Aucune mission en ' + Y + '. Créez une mission ou changez d\'année.</div>';
   list.forEach(function (a) {
     var qi = a.period ? Math.max(0, Math.min(3, +a.period.slice(1) - 1)) : 0, span = a.period ? 3 : 12, st = auditStatus(a), d = S.auditData[a.id];
     var nDone = d ? d.steps.filter(function (x) { return x.status === 'done'; }).length : 0;
-    var sub = a.type === 'Other' ? 'Hors workflow' : (st === 'done' && a.opinion ? (opinionOf(a.opinion) || {}).l : nDone + '/6 étapes');
-    h += '<div class="tl-row"><div class="tl-name"><div class="grow"><div class="tt">' + esc(a.title) + '</div><div class="muted sm"><span class="ty ty-' + a.type + '">' + a.type + '</span> ' + esc(scopeOf(a)) + '</div></div>' +
+    var sub = a.type === 'Other' ? 'Hors workflow' : (st === 'done' && a.opinion ? (opinionOf(a.opinion) || {}).l : nDone + '/6');
+    h += '<div class="tl-row"><div class="tl-name" title="' + esc(scopeOf(a)) + '"><span class="ty ty-' + a.type + '">' + a.type + '</span><span class="tt">' + esc(a.title) + '</span>' +
       (canEdit() ? '<button type="button" class="ic" title="Modifier" data-act="plan-edit" data-id="' + a.id + '">✎</button>' : '') + '</div>';
     for (var i = 0; i < 12; i++) h += '<div class="tl-c' + (i % 3 === 0 ? ' q' : '') + '"></div>';
-    h += '<div class="tl-bar ' + st + '" style="grid-column:' + (2 + qi * 3) + ' / span ' + span + '"' + (a.type !== 'Other' ? ' data-open="' + a.id + '" role="button" tabindex="0"' : '') + ' title="' + esc(a.title + ' — ' + statusLabel(st)) + '"><div class="grow"><b>' + statusLabel(st) + '</b><span>' + esc(sub) + '</span></div>' + avatars(a.auditors) + '</div></div>';
+    h += '<div class="tl-bar ' + st + '" style="grid-column:' + (2 + qi * 3) + ' / span ' + span + '"' + (a.type !== 'Other' ? ' data-open="' + a.id + '" role="button" tabindex="0"' : '') + ' title="' + esc(a.title + ' — ' + statusLabel(st) + ' — ' + scopeOf(a)) + '"><span class="grow"><b>' + statusLabel(st) + '</b> · ' + esc(sub) + '</span>' + avatars(a.auditors) + '</div></div>';
   });
-  if (Y === +today().slice(0, 4)) { var t = new Date(); var f = (Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) - Date.UTC(Y, 0, 1)) / (Date.UTC(Y + 1, 0, 1) - Date.UTC(Y, 0, 1)); h += '<div class="tl-today" style="left:calc(var(--lw) + (100% - var(--lw)) * ' + f.toFixed(4) + ')"></div>'; }
+  var lpos = function (f) { return 'left:calc(var(--lw) + (100% - var(--lw)) * ' + f.toFixed(4) + ')'; };
+  cms.forEach(function (c) { h += '<div class="tl-cml" style="' + lpos(yearFrac(c.date, Y)) + '"></div>'; });
+  if (Y === +today().slice(0, 4)) h += '<div class="tl-today" style="' + lpos(yearFrac(today(), Y)) + '"></div>';
   return h + '</div></div></div>';
+}
+function committeeForm(c) {
+  var isNew = !c;
+  c = c || { id: uid('cm'), date: today(), label: "Comité d'audit" };
+  modal(isNew ? 'Fixer un comité d\'audit' : 'Modifier le comité', '<form id="fm" class="fm"><label>Date<input name="date" type="date" value="' + esc(c.date) + '" required></label>' +
+    '<label class="full">Intitulé<input name="label" value="' + esc(c.label) + '" placeholder="Comité d\'audit"></label>' +
+    '<p class="muted sm full">Le comité apparaît dans le plan d\'audit comme un jalon (quality gate) en rouge.</p></form>', async function () {
+    var f = $('fm'); if (!f.reportValidity()) return false;
+    var fd = new FormData(f); c.date = fd.get('date'); c.label = (fd.get('label') || '').trim() || "Comité d'audit";
+    UI.planYear = +c.date.slice(0, 4);
+    await Store.save('committees', c); toast('Comité enregistré'); render();
+  }, isNew ? null : async function () {
+    if (!confirm('Supprimer ce comité ?')) return false;
+    await Store.remove('committees', c.id); toast('Comité supprimé'); render();
+  });
 }
 function planForm(a) {
   var isNew = !a;
@@ -264,7 +292,7 @@ function vAudit() {
   h += '<div class="ahead card"><div class="ah-l"><div class="ah-t"><span class="ty ty-' + a.type + '">' + a.type + '</span><h1>' + esc(a.title) + '</h1></div>' +
     '<p class="sub">' + esc(scopeOf(a)) + ' · ' + esc(periodOf(a)) + (a.closedAt ? ' · clôturé le ' + fmtDate(a.closedAt) : '') + '</p>' +
     '<div class="ah-risks"><span class="lbl">Risques URD couverts</span>' + (rs.length ? rs.map(function (r) { return '<span class="rpill">' + bRiskRef(r) + esc(r.title) + '</span>'; }).join('') : '<span class="muted sm">Aucun — sélectionnez un Risk # à l\'étape Interviews</span>') + '</div></div>' +
-    '<div class="ah-r">' + avatars(a.auditors) + bStatus(auditStatus(a)) + bOpinion(a.opinion) + '</div></div>';
+    '<div class="ah-r">' + avatars(a.auditors) + bStatus(auditStatus(a)) + bOpinion(a.opinion) + (a.type !== 'Other' ? '<button type="button" class="bs sm" data-act="op-open" data-id="' + a.id + '" title="Synthèse d\'une page pour le comité">📄 One-pager</button>' : '') + '</div></div>';
   h += '<div class="stepper">' + AF2.STEPS.map(function (n, i) {
     var k = d.steps[i].status;
     return '<button type="button" class="stp stp-' + k + (i === s ? ' cur' : '') + '" data-step="' + i + '"><span class="sn">' + (k === 'done' ? '✓' : i + 1) + '</span><span class="sl"><small>Étape ' + (i + 1) + '</small>' + n + '</span>' +
@@ -651,7 +679,7 @@ function ctrlDetailTable(cs) {
   return h + '</tbody></table>';
 }
 function vMatrix() {
-  var risks = sortedRisks(), covered = 0, tot = { green: 0, orange: 0, red: 0, todo: 0 };
+  var risks = sortedRisks(), covered = 0, tot = { green: 0, orange: 0, red: 0, todo: 0 }, ed = canEdit();
   var rows = risks.map(function (r) {
     var cs = controlsForRisk(r, UI.rm.latest); if (cs.length) covered++;
     var n = countStates(cs); Object.keys(n).forEach(function (k) { tot[k] += n[k]; });
@@ -660,19 +688,55 @@ function vMatrix() {
   var h = '';
   h += '<div class="kpis">' + kpi(covered + '<em>/' + risks.length + '</em>', 'Risques couverts') + kpi(tot.green, 'En place / Remédiés', 'done') + kpi(tot.orange, 'À renforcer', 'orange') + kpi(tot.red, 'À mettre en place', 'red') + kpi(tot.todo, 'À tester', 'todo') + '</div>';
   h += '<div class="card"><div class="ch"><h2>Risques URD</h2>' + legend() + '</div>';
-  h += '<table class="tb rm"><thead><tr><th style="width:5%">Réf.</th><th>Risque URD</th><th style="width:11%">Brut</th><th style="width:28%">Contrôles clés (à date)</th><th style="width:15%">Maîtrise Mi → à date</th><th style="width:7%" class="r">Actions ouvertes</th><th style="width:11%">Net (URD)</th></tr></thead><tbody>';
-  if (!rows.length) h += '<tr><td colspan="7" class="empty">Aucun risque. Saisissez les risques dans Environnement de risque.</td></tr>';
+  h += '<table class="tb rm"><thead><tr><th style="width:5%"></th><th style="width:6%">Réf.</th><th>Risque URD</th><th style="width:12%">Brut</th><th style="width:22%">Maîtrise Mi → à date</th><th style="width:9%" class="r">Actions ouvertes</th><th style="width:12%">Net (URD)</th>' + (ed ? '<th style="width:4%"></th>' : '') + '</tr></thead><tbody>';
+  if (!rows.length) h += '<tr><td colspan="8" class="empty">Aucun risque. Ajoutez-en avec « + Nouveau risque ».</td></tr>';
   rows.forEach(function (row) {
     var r = row.r, cs = row.cs, open = UI.rm.open[r.id], nOpen = cs.reduce(function (s, x) { return s + x.st.open; }, 0);
     var mi = { green: 0, orange: 0, red: 0 }, mf = { green: 0, orange: 0, red: 0 };
     cs.forEach(function (x) { if (x.st.base !== 'todo') { mi[x.st.base]++; mf[x.st.state]++; } });
     mi.total = mi.green + mi.orange + mi.red; mf.total = mf.green + mf.orange + mf.red;
-    h += '<tr class="clk' + (open ? ' opened' : '') + '" data-rmtoggle="' + r.id + '"><td><span class="ref">' + esc(r.ref || '—') + '</span></td><td><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) + '</div></td>' +
-      '<td>' + bRisk(r.gross) + '</td><td><div class="chips">' + (cs.length ? cs.map(chip).join('') : '<span class="nc">Non couvert par l\'audit</span>') + '</div></td>' +
+    h += '<tr class="clk' + (open ? ' opened' : '') + '" data-rmtoggle="' + r.id + '"><td><button type="button" class="tgl" data-rmtoggle="' + r.id + '" aria-expanded="' + !!open + '" title="' + (cs.length ? 'Lister les contrôles' : 'Aucun contrôle') + '">' + (open ? '−' : '+') + (cs.length ? '<small>' + cs.length + '</small>' : '') + '</button></td>' +
+      '<td><span class="ref">' + esc(r.ref || '—') + '</span></td><td><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) + (cs.length ? '' : ' · <span class="nc">Non couvert par l\'audit</span>') + '</div></td>' +
+      '<td>' + bRisk(r.gross) + '</td>' +
       '<td>' + (mi.total ? '<div class="mimf">' + miniBar(mi) + miniBar(mf) + '</div>' : '') + '</td>' +
-      '<td class="r">' + (nOpen ? '<span class="cnt-red">' + nOpen + '</span>' : '<span class="muted">0</span>') + '</td><td>' + bRisk(r.net) + '</td></tr>';
-    if (open) h += '<tr class="det"><td></td><td colspan="6">' + (r.comment ? '<p class="just"><b>Justification brut → net :</b> ' + esc(r.comment) + '</p>' : '') +
+      '<td class="r">' + (nOpen ? '<span class="cnt-red">' + nOpen + '</span>' : '<span class="muted">0</span>') + '</td><td>' + bRisk(r.net) + '</td>' +
+      (ed ? '<td class="r"><button type="button" class="ic" title="Modifier le risque" data-act="risk-edit" data-id="' + r.id + '">✎</button></td>' : '') + '</tr>';
+    if (open) h += '<tr class="det"><td></td><td></td><td colspan="' + (ed ? 6 : 5) + '">' + (r.comment ? '<p class="just"><b>Justification brut → net :</b> ' + esc(r.comment) + '</p>' : '') +
       (cs.length ? ctrlDetailTable(cs) : '<p class="muted sm">Aucun contrôle identifié en audit de process. À considérer pour le plan d\'audit.</p>') + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+// ── Cartographie brut / net (Impact × Probabilité, échelles 1 à 4, risques déplaçables)
+function vCarto() {
+  var mode = UI.mm === 'net' ? 'net' : 'gross', ed = canEdit(), rs = sortedRisks();
+  var label = mode === 'gross' ? 'brut' : 'net';
+  var bub = function (r) {
+    return '<span class="bub' + (ed ? ' dr' : '') + (UI.mmSel === r.id ? ' sel' : '') + '" data-bub="' + r.id + '" title="' + esc((r.ref ? r.ref + ' — ' : '') + r.title) + '">' + esc(r.ref || '?') + '</span>';
+  };
+  var cells = '';
+  for (var i = 4; i >= 1; i--) {
+    cells += '<div class="mya"><b>' + i + '</b><small>' + AF2.IMPACT[i - 1] + '</small></div>';
+    for (var p = 1; p <= 4; p++) {
+      var here = rs.filter(function (r) { return r[mode].p === p && r[mode].i === i; });
+      cells += '<div class="mc mc-' + riskLevel(p * i).k + '" data-p="' + p + '" data-i="' + i + '"><span class="mcs">' + (p * i) + '</span><div class="mcb">' + here.map(bub).join('') + '</div></div>';
+    }
+  }
+  cells += '<div></div>' + [1, 2, 3, 4].map(function (p) { return '<div class="mxa"><b>' + p + '</b><small>' + AF2.PROB[p - 1] + '</small></div>'; }).join('');
+  var unrated = rs.filter(function (r) { return !riskScore(r[mode]); });
+  var h = '<div class="card"><div class="ch"><h2>Cartographie des risques — ' + label + '</h2><div class="segs" role="group" aria-label="Brut ou net">' +
+    '<button type="button" class="seg' + (mode === 'gross' ? ' sel' : '') + '" data-act="mmode" data-k="gross">Brut</button><button type="button" class="seg' + (mode === 'net' ? ' sel' : '') + '" data-act="mmode" data-k="net">Net</button></div></div>' +
+    '<div class="cmap"><div class="cmy">Impact</div><div class="cgrid">' + cells + '</div><div class="cmx">Probabilité (likelihood)</div></div>' +
+    '<div class="cleg"><span><i class="lv-l"></i>Faible (1–3)</span><span><i class="lv-m"></i>Modéré (4–7)</span><span><i class="lv-h"></i>Élevé (8–11)</span><span><i class="lv-c"></i>Critique (12–16)</span>' +
+    (ed ? '<span class="grow"></span><span class="muted sm">Glissez un risque dans une case pour modifier son niveau ' + label + '.</span>' : '') + '</div>' +
+    (unrated.length ? '<div class="tray"><b>Non évalués (' + label + ')</b>' + unrated.map(bub).join('') + '</div>' : '') + '</div>';
+  h += '<div class="card"><div class="ch"><h2>Liste des risques</h2><span class="muted sm">' + rs.length + ' risque(s)</span></div><table class="tb"><thead><tr><th style="width:6%">Réf.</th><th>Risque URD</th><th style="width:11%">Brut</th><th style="width:11%">Net</th>' +
+    (ed ? '<th style="width:30%">Niveau ' + label + ' (modifiable)</th>' : '') + '</tr></thead><tbody>';
+  rs.forEach(function (r) {
+    var worse = riskScore(r.net) && riskScore(r.gross) && riskScore(r.net) > riskScore(r.gross);
+    h += '<tr class="' + (UI.mmSel === r.id ? 'sel' : '') + '"><td><span class="ref">' + esc(r.ref || '—') + '</span></td><td><div class="tt">' + esc(r.title) + '</div><div class="muted sm">' + esc(r.owner) + '</div></td>' +
+      '<td>' + bRisk(r.gross) + '</td><td>' + bRisk(r.net) + (worse ? ' <span class="warn" title="Le net est supérieur au brut">⚠</span>' : '') + '</td>' +
+      (ed ? '<td><div class="pi"><label>Probabilité<select data-cm="p" data-id="' + r.id + '">' + opts(AF2.PROB.map(function (n, k) { return { v: String(k + 1), l: (k + 1) + ' · ' + n }; }), r[mode].p ? String(r[mode].p) : '', '—') +
+      '</select></label><label>Impact<select data-cm="i" data-id="' + r.id + '">' + opts(AF2.IMPACT.map(function (n, k) { return { v: String(k + 1), l: (k + 1) + ' · ' + n }; }), r[mode].i ? String(r[mode].i) : '', '—') + '</select></label></div></td>' : '') + '</tr>';
   });
   return h + '</tbody></table></div>';
 }
@@ -808,15 +872,14 @@ function vProcessTab() {
   });
   return h + '</tbody></table></div></div>';
 }
-function vRisks() {
-  var right = '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label>' +
-    '<button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>' + (canEdit() ? '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>' : '');
-  return pageHead('Risques & contrôles', 'Du risque à sa maîtrise finale : contrôles testés, findings, actions', right) + vRiskChain();
-}
 function vMatrixPage() {
-  var right = '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label>' +
-    '<button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>';
-  return pageHead('Matrice des risques', 'Risque brut, risque net et maîtrise des risques URD', right) + vMatrix();
+  var tab = UI.mtab === 'carto' ? 'carto' : 'table';
+  var right = (tab === 'table' ? '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label><button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>' : '') +
+    (canEdit() ? '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>' : '');
+  var h = pageHead('Matrice des risques', 'Risques URD : maîtrise par les contrôles et cartographie brut / net', right);
+  h += '<div class="tabs"><button type="button" class="tab' + (tab === 'table' ? ' sel' : '') + '" data-act="mtab" data-k="table">Risques &amp; maîtrise</button>' +
+    '<button type="button" class="tab' + (tab === 'carto' ? ' sel' : '') + '" data-act="mtab" data-k="carto">Cartographie brut / net</button></div>';
+  return h + (tab === 'carto' ? vCarto() : vMatrix());
 }
 function procMulti() {
   var sel = UI.pc.sel, procs = activeProcs();
@@ -1004,6 +1067,17 @@ document.addEventListener('click', function (e) {
   var act = t.dataset.act, id = t.dataset.id;
   var openIds = function (list) { return list.filter(function (x) { return x.status === 'open'; }).map(function (x) { return x.id; }); };
   var H = {
+    'op-print': function () { window.print(); },
+    'bu-tab': function () { BU_UI.tab = t.dataset.k; render(); },
+    'bu-pick': function () { document.querySelectorAll('#fm input[name=rc]').forEach(function (x) { x.checked = t.dataset.k === 'all' || (t.dataset.k === 'key' && x.dataset.key === '1'); }); },
+    'bu-mode': function () { BU_UI.final = t.dataset.k === 'final'; render(); },
+    'bu-tog': function () { BU_UI.open[t.dataset.p] = !BU_UI.open[t.dataset.p]; render(); },
+    'bu-cell': function () { var same = BU_UI.sel && BU_UI.sel.c === t.dataset.c && BU_UI.sel.b === t.dataset.b; BU_UI.sel = (t.dataset.c && !same) ? { c: t.dataset.c, b: t.dataset.b } : null; render(); },
+    'op-open': function () { var rr = rpInit(); rr.tab = 'onepager'; rr.opAudit = id; go('report'); },
+    'mtab': function () { UI.mtab = t.dataset.k; render(); },
+    'mmode': function () { UI.mm = t.dataset.k; render(); },
+    'cm-new': function () { committeeForm(); },
+    'cm-edit': function () { committeeForm(clone(S.committees.find(function (x) { return x.id === id; }))); },
     'plan-year': function () { UI.planYear = +t.dataset.y; render(); },
     'due-toggle': function () { UI.afdOpen = !UI.afdOpen; render(); },
     'due-clear': function () { UI.af.due = []; render(); },
@@ -1027,11 +1101,13 @@ document.addEventListener('click', function (e) {
     'plan-new': function () { planForm(); },
     'plan-edit': function () { planForm(clone(auditById(id))); },
     'c-add': function () {
+      if (a.type === 'BU') return buPicker(a, d, t.dataset.p);
       var pid = t.dataset.p, n = d.controls.filter(function (c) { return c.processId === pid; }).length + 1;
       var pre = (procName(pid).replace(/[^A-Za-z]/g, '').slice(0, 3) || 'CTL').toUpperCase();
       d.controls.push(normControl({ processId: pid, code: pre + '-' + String(n).padStart(2, '0') })); render(); saveAuditSoon();
     },
     'c-new': function () {
+      if (a.type === 'BU') return buPicker(a, d, '');
       var procs = activeProcs();
       if (!procs.length) { toast('Aucun process : chargez le référentiel dans Paramètres'); return; }
       var def = (a.processIds && a.processIds[0]) || procs[0].id;
@@ -1116,6 +1192,40 @@ function setCtrlField(t) {
   c[t.dataset.k] = t.dataset.k === 'existing' ? t.value === '1' : t.value;
   saveAuditSoon();
 }
+// Cartographie : glisser-déposer des risques dans la grille (souris et tactile)
+document.addEventListener('pointerdown', function (e) {
+  var b = e.target.closest ? e.target.closest('.bub.dr') : null;
+  if (!b || e.button > 0) return;
+  e.preventDefault();
+  var id = b.dataset.bub, ghost = b.cloneNode(true), moved = false, sx = e.clientX, sy = e.clientY;
+  ghost.classList.add('ghost'); document.body.appendChild(ghost);
+  var cellAt = function (ev) { var el = document.elementFromPoint(ev.clientX, ev.clientY); return el && el.closest ? el.closest('.mc') : null; };
+  var place = function (ev) { ghost.style.left = ev.clientX + 'px'; ghost.style.top = ev.clientY + 'px'; };
+  place(e); b.classList.add('lift');
+  var mv = function (ev) {
+    if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 4) return;
+    moved = true; place(ev);
+    document.querySelectorAll('.mc.over').forEach(function (x) { x.classList.remove('over'); });
+    var c = cellAt(ev); if (c) c.classList.add('over');
+  };
+  var up = function (ev) {
+    window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    ghost.remove();
+    var c = moved ? cellAt(ev) : null, r = S.risks.find(function (x) { return x.id === id; }), md = UI.mm === 'net' ? 'net' : 'gross';
+    UI.mmSel = id;
+    if (c && r) {
+      var nv = { p: +c.dataset.p, i: +c.dataset.i };
+      if (r[md].p !== nv.p || r[md].i !== nv.i) {
+        r[md] = nv; render();
+        toast((r.ref || 'Risque') + ' : ' + (md === 'gross' ? 'brut' : 'net') + ' = ' + AF2.PROB[nv.p - 1] + ' × ' + AF2.IMPACT[nv.i - 1] + ' (' + (nv.p * nv.i) + ')');
+        busy(function () { return Store.save('risks', r); });
+        return;
+      }
+    }
+    render();
+  };
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+});
 document.addEventListener('input', function (e) {
   var t = e.target;
   if (t.dataset.e === 'c' && t.tagName !== 'SELECT') setCtrlField(t);
@@ -1128,6 +1238,11 @@ document.addEventListener('change', function (e) {
     var d = Store.getAudit(UI.auditId), pid = t.value;
     var pre = (procName(pid).replace(/[^A-Za-z]/g, '').slice(0, 3) || 'CTL').toUpperCase();
     d.controls.push(normControl({ processId: pid, code: pre + '-01' })); render(); saveAuditSoon(); return;
+  }
+  if (t.dataset.cm) {
+    var rk = S.risks.find(function (x) { return x.id === t.dataset.id; }), md = UI.mm === 'net' ? 'net' : 'gross';
+    if (rk) { var nv = Object.assign({}, rk[md]); nv[t.dataset.cm] = +t.value || 0; rk[md] = nv; UI.mmSel = rk.id; render(); busy(function () { return Store.save('risks', rk); }); }
+    return;
   }
   if (t.dataset.sel) { UI.sel[t.dataset.sel] = t.checked; return render(); }
   if (t.dataset.rpyear) {
@@ -1147,6 +1262,17 @@ document.addEventListener('change', function (e) {
   }
   if (t.dataset.afdue) { var dk = t.dataset.afdue, di = UI.af.due.indexOf(dk); if (t.checked && di < 0) UI.af.due.push(dk); if (!t.checked && di >= 0) UI.af.due.splice(di, 1); return render(); }
   if (t.dataset.af && t.dataset.af !== 'q') { UI.af[t.dataset.af] = t.value; return render(); }
+  if (t.dataset.buimport !== undefined && t.files && t.files[0]) { var bf = t.files[0]; t.value = ''; busy(function () { return buImportRepo(bf); }); return; }
+  if (t.dataset.burk) { var rr = S.buRepo.find(function (x) { return x.id === t.dataset.burk; }); if (rr) { rr.key = t.value === '1'; busy(function () { return Store.save('buRepo', rr); }); render(); } return; }
+  if (t.dataset.bu) {
+    var bk = t.dataset.bu;
+    if (bk === 'year') { var yi = BU_UI.years.indexOf(t.value); if (t.checked && yi < 0) BU_UI.years.push(t.value); if (!t.checked && yi >= 0) BU_UI.years.splice(yi, 1); }
+    else if (bk === 'dom') BU_UI.dom = t.value;
+    else if (bk === 'latest') BU_UI.latest = t.checked;
+    else if (bk === 'wip') BU_UI.wip = t.checked;
+    else if (bk === 'key') BU_UI.keyOnly = t.checked;
+    return render();
+  }
   if (t.dataset.rm === 'latest') { UI.rm.latest = t.checked; return render(); }
   if (t.dataset.rm === 'onlyctrl') { UI.rm.onlyCtrl = t.checked; return render(); }
   if (t.hasAttribute('data-xlimport')) {

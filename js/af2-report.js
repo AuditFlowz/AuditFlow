@@ -157,13 +157,14 @@ function svgToPng(id, name) {
 // ═══════════════════════════════════════════════════════════════════
 function vReport() {
   var r = rpInit();
-  var tabs = [['env', 'Environnement de contrôle'], ['actions', 'Plans d\'action'], ['coverage', 'Couverture du plan']];
+  var tabs = [['env', 'Environnement de contrôle'], ['actions', 'Plans d\'action'], ['coverage', 'Couverture du plan'], ['onepager', 'One-pager audit']];
   var h = pageHead('Reporting comité', 'Visuels prêts pour le comité d\'audit (export PNG pour PowerPoint)',
     '<div class="segs" role="group" aria-label="Langue des visuels"><button type="button" class="seg' + (r.lang === 'en' ? ' sel' : '') + '" data-rplang="en">EN</button><button type="button" class="seg' + (r.lang === 'fr' ? ' sel' : '') + '" data-rplang="fr">FR</button></div>');
   h += '<div class="tabs">' + tabs.map(function (t) { return '<button type="button" class="tab' + (r.tab === t[0] ? ' sel' : '') + '" data-rptab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (r.tab === 'env') h += vReportEnv(r);
   if (r.tab === 'actions') h += vReportActions(r);
   if (r.tab === 'coverage') h += vReportCoverage();
+  if (r.tab === 'onepager') h += vReportOnePager(r);
   return h;
 }
 function yearChecks(key, sel) {
@@ -339,4 +340,56 @@ function reminderModal(ids) {
   });
   f.intro.addEventListener('input', prev);
   if (emails.length) prev();
+}
+
+
+// ── One-pager d'un audit : évaluation › findings clés › management response › échéances
+var OP_COL = { unsatisfactory: '#9B1C1C', major: '#C0392B', some: '#ED7D31', effective: '#2E8B57' };
+function opAudits() {
+  return S.plan.filter(function (a) { return a.type !== 'Other'; }).sort(function (a, b) { return (b.year - a.year) || (b.period || '').localeCompare(a.period || '') || a.title.localeCompare(b.title); });
+}
+function vReportOnePager(r) {
+  var audits = opAudits();
+  if (!audits.some(function (a) { return a.id === r.opAudit; })) r.opAudit = audits.length ? audits[0].id : '';
+  var a = auditById(r.opAudit);
+  var h = '<div class="card flt rpf"><label>Audit<select data-rpsel="opAudit">' + audits.map(function (x) { return '<option value="' + x.id + '"' + (x.id === r.opAudit ? ' selected' : '') + '>' + esc(x.year + ' · ' + x.title) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="inl"><input type="checkbox" data-rpck="opHideLow"' + (r.opHideLow ? ' checked' : '') + '> Masquer les findings Low</label>' +
+    '<label class="inl"><input type="checkbox" data-rpck="opNoDesc"' + (r.opNoDesc ? ' checked' : '') + '> Sans le détail des findings</label>' +
+    '<span class="grow"></span><button type="button" class="bp" data-act="op-print">🖨 Imprimer / PDF</button></div>';
+  if (!a) return h + '<div class="card"><p class="empty">Aucun audit dans le plan.</p></div>';
+  return h + onePagerHTML(a, r);
+}
+function onePagerHTML(a, r) {
+  var d = Store.getAudit(a.id), cy = +today().slice(0, 4), rank = { high: 0, medium: 1, low: 2 };
+  var fs = d.findings.slice().sort(function (x, y) { return (rank[x.level] === undefined ? 3 : rank[x.level]) - (rank[y.level] === undefined ? 3 : rank[y.level]) || (x.code || '').localeCompare(y.code || '', undefined, { numeric: true }); });
+  var hidden = r.opHideLow ? fs.filter(function (f) { return f.level === 'low'; }).length : 0;
+  if (r.opHideLow) fs = fs.filter(function (f) { return f.level !== 'low'; });
+  var acts = S.actions.filter(function (x) { return x.auditId === a.id; });
+  var op = opinionOf(a.opinion);
+  var scope = a.type === 'Process' ? (a.processIds || []).map(procName) : [scopeOf(a)].filter(Boolean);
+  var pill = function (x) {
+    if (x.status === 'closed') return '<span class="op1-pill done">✓ Done</span>';
+    var dd = actionDue(x), lab = x.due ? dueLabel(x.due) : 'No date';
+    if (!dd) return '<span class="op1-pill nd">' + lab + '</span>';
+    return '<span class="op1-pill ' + (actionLate(x) ? 'late' : +dd.slice(0, 4) <= cy ? 'cur' : 'next') + '">' + lab + (actionLate(x) ? ' ⚠' : '') + '</span>';
+  };
+  var h = '<div class="op1" id="op1"><div class="op1-h"><h2>' + esc(a.title) + '</h2><span class="op1-op" style="background:' + (op ? OP_COL[op.k] : '#8E93A8') + '">' + (op ? esc(op.l) : 'Opinion pending') + '</span></div>';
+  if (scope.length) h += '<div class="op1-sc"><b>Scope</b>' + scope.map(function (x) { return '<span class="c">' + esc(x) + '</span>'; }).join('') + '</div>';
+  if (!fs.length) h += '<div class="op1-empty">No finding recorded for this audit.</div>';
+  else {
+    h += '<div class="op1-th"><span>Key findings</span><span>Management response</span><span>Due</span></div>';
+    fs.forEach(function (f) {
+      var fa = acts.filter(function (x) { return x.findingId === f.id; }), lv = rank[f.level] === undefined ? 'low' : f.level;
+      var desc = (f.desc || '').replace(/\s+/g, ' ').trim(); if (desc.length > 130) desc = desc.slice(0, 127).trim() + '…';
+      h += '<div class="op1-f fl-' + lv + '"><div class="op1-fl"><span class="op1-ic fl-' + lv + '">' + svgIcon(f.type === 'design' ? 'design' : 'operating') + '</span><div class="op1-ft"><b>' + esc(f.title) + '</b>' + (desc && !r.opNoDesc ? '<i>' + esc(desc) + '</i>' : '') + '</div></div>' +
+        '<div class="op1-ar">' + (fa.length ? fa.map(function (x) { return '<div class="op1-a"><span>' + esc(x.title) + '</span>' + pill(x) + '</div>'; }).join('') : '<div class="op1-a none">No management action defined yet</div>') + '</div></div>';
+    });
+  }
+  var shown = fs.length ? acts.filter(function (x) { return fs.some(function (f) { return f.id === x.findingId; }); }) : acts;
+  var done = shown.filter(function (x) { return x.status === 'closed'; }).length, late = shown.filter(function (x) { return actionLate(x); }).length;
+  var maxDue = shown.filter(function (x) { return x.status === 'open' && actionDue(x); }).map(actionDue).sort().pop();
+  h += '<div class="op1-ft2"><span><b class="g">' + done + ' of ' + shown.length + '</b> actions implemented</span>' +
+    (maxDue ? '<span><b class="n">All</b> due by ' + quarterOf(maxDue) + '</span>' : '') + (late ? '<span style="color:#C0392B"><b>' + late + '</b> overdue</span>' : '') + (hidden ? '<span class="muted sm">' + hidden + ' low finding(s) hidden</span>' : '') +
+    '<div class="op1-lg"><span><i style="background:#2E8B57"></i>Done</span><span><i style="background:#C0392B"></i>Overdue</span><span><i style="background:#3A6EA5"></i>' + cy + '</span><span><i style="background:#8E93A8"></i>Later</span></div></div></div>';
+  return h;
 }
