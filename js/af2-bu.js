@@ -99,6 +99,8 @@ function vBUMatrix() {
   var head = '<tr><th>Contr\u00f4le</th>' + D.bus.map(function (b) { return '<th class="bu-c"><div class="bu-bn">' + esc(b) + '</div><small>' + D.buYear[b] + '</small></th>'; }).join('') + '<th class="bu-t">Toutes BU</th></tr>';
   var kcov = 0, kbad = 0, ktot = keys.length * D.bus.length;
   D.bus.forEach(function (b) { kcov += per[b].kc; kbad += per[b].kb; });
+  var orl = buOrphanList();
+  if (orl.length) h += '<div class="alert">' + orl.length + ' contr\u00f4le(s) d\'audits de BU ne sont pas rattach\u00e9s au programme commun et n\'apparaissent donc pas ici. ' + (canEdit() ? '<button type="button" class="bp sm" data-act="bu-orph">Rattacher</button>' : '') + '</div>';
   h += '<div class="kpis">' + kpi(D.bus.length, 'BU audit\u00e9es') + kpi(buPct(kcov, ktot), 'Couverture des contr\u00f4les cl\u00e9s', 'done', kcov + ' sur ' + ktot + ' (' + keys.length + ' cl\u00e9s \u00d7 ' + D.bus.length + ' BU)') +
     kpi(kbad, 'Anomalies sur contr\u00f4les cl\u00e9s', 'red', buPct(kbad, kcov) + ' des cl\u00e9s test\u00e9es') + kpi(pats.length, 'Contr\u00f4les en pattern', 'orange', 'anomalie dans \u2265 2 BU') + '</div>';
   h += '<div class="card"><div class="ch"><h2>Contr\u00f4les \u00d7 BU</h2><div class="bu-leg"><span><i class="bs-green"></i>Pass</span><span><i class="bs-orange"></i>Fail</span><span><i class="bs-red"></i>Non en place</span><span><i class="bs-todo"></i>\u00c0 tester</span><span class="bu-gap key">non couvert = cl\u00e9 manquante</span></div></div>' +
@@ -203,4 +205,31 @@ function buForm(r) {
       if (!confirm('Supprimer ' + old + ' du r\u00e9f\u00e9rentiel ?' + (used.length ? '\n\nIl est utilis\u00e9 dans : ' + used.join(', ') + '.\nCes audits conservent le contr\u00f4le, mais il ne sera plus compt\u00e9 dans BU Controls.' : ''))) return false;
       await Store.remove('buRepo', r.id); toast('Contr\u00f4le supprim\u00e9 du r\u00e9f\u00e9rentiel'); render();
     });
+}
+
+// -- Rattachement des controles d'audits BU au referentiel (controles saisis avant le programme commun)
+function buLink(c, r) { c.code = r.code; c.subProcess = r.process; c.processId = buDomId(r.domain); if (!String(c.desc || '').trim()) c.desc = r.objective; }
+function buOrphanList() {
+  var codes = {}; (S.buRepo || []).forEach(function (r) { codes[r.code] = 1; });
+  var l = []; S.plan.forEach(function (a) { var d = S.auditData[a.id]; if (a.type !== 'BU' || !d) return; d.controls.forEach(function (c, i) { if (!codes[c.code]) l.push({ a: a, i: i, c: c }); }); });
+  return l;
+}
+function buGuess(code) {
+  var k = String(code || '').trim().toUpperCase(); if (!k) return '';
+  var cand = [k, k.replace(/^[A-Z]-/, ''), k.replace(/^T-/, '')], hit = '';
+  (S.buRepo || []).forEach(function (r) { if (cand.indexOf(r.code.toUpperCase()) >= 0) hit = r.code; });
+  return hit;
+}
+function buOrphForm() {
+  var l = buOrphanList();
+  if (!l.length) { toast('Tous les contr\u00f4les des audits de BU sont rattach\u00e9s'); return; }
+  var ropts = '<option value="">\u2014 ne pas rattacher \u2014</option>' + S.buRepo.map(function (r) { return '<option value="' + esc(r.code) + '">' + esc(r.code) + ' \u2013 ' + esc(buLabel(r)) + '</option>'; }).join('');
+  var body = '<form id="fm" class="fm"><p class="muted sm full">Ces contr\u00f4les ont \u00e9t\u00e9 saisis dans des audits de BU sans correspondre au programme commun. Choisissez le contr\u00f4le du programme correspondant : le code et le process sont mis \u00e0 jour, vos descriptions et tests sont conserv\u00e9s.</p><div class="full"><table class="tb"><thead><tr><th>Audit</th><th>Code actuel</th><th>Description</th><th>Contr\u00f4le du programme</th></tr></thead><tbody>' +
+    l.map(function (x, n) { var g = buGuess(x.c.code); return '<tr><td class="sm">' + esc((x.a.bu || x.a.title) + ' ' + x.a.year) + '</td><td class="sm"><span class="code">' + esc(x.c.code || '\u2014') + '</span></td><td class="sm">' + esc(String(x.c.desc || x.c.subProcess || '').slice(0, 70)) + '</td><td><select name="o' + n + '">' + ropts.replace('value="' + g + '"', 'value="' + g + '" selected') + '</select></td></tr>'; }).join('') + '</tbody></table></div></form>';
+  modal('Rattacher les contr\u00f4les au programme BU (' + l.length + ')', body, async function () {
+    var fd = new FormData($('fm')), touched = {}, n = 0;
+    l.forEach(function (x, k) { var code = fd.get('o' + k); if (!code) return; var r = S.buRepo.find(function (z) { return z.code === code; }); if (r) { buLink(x.c, r); touched[x.a.id] = 1; n++; } });
+    for (var id in touched) await Store.saveAudit(id);
+    toast(n + ' contr\u00f4le(s) rattach\u00e9(s)'); render();
+  });
 }
