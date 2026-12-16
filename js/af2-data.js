@@ -101,7 +101,7 @@ function emptyAuditData() {
   };
 }
 function normControl(c) {
-  return Object.assign({ id: uid('c'), processId: '', subProcess: '', riskId: '', riskDesc: '', code: '', existing: true, desc: '', owner: '', ctype: '', freq: '' }, c);
+  return Object.assign({ id: uid('c'), processId: '', subProcess: '', riskId: '', riskDesc: '', code: '', existing: true, desc: '', owner: '', ctype: '', freq: '', oos: false, oosReason: '' }, c);
 }
 function normAuditData(d) {
   var e = emptyAuditData();

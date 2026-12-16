@@ -467,3 +467,15 @@ table.bu .bu-t{width:210px}table.bu th:first-child{width:340px}
 tr.fcrow{cursor:pointer}tr.fcrow:hover{background:var(--ac2)}
 .fc-sel{font-size:12px;padding:3px 6px;max-width:150px}
 .fc-res .st{align-self:flex-start}
+
+/* V2.19 : hors perimetre BU */
+.bu-cell.bs-na{background:#F8FAFC;color:#94A3B8;border:1px dashed #CBD5E1}
+.bu-leg i.bs-na{background:#F8FAFC;border:1px dashed #CBD5E1}
+tr.oos td{opacity:.6}tr.oos td:last-child,tr.oos td:nth-last-child(2){opacity:1}
+.alert.ok{background:#EFF6FF;border-color:#BFDBFE;color:#1E3A8A}
+
+/* V2.19 : hors perimetre BU */
+.bu-cell.bs-na{background:#F8FAFC;color:#94A3B8;border:1px dashed #CBD5E1}
+.bu-leg i.bs-na{background:#F8FAFC;border:1px dashed #CBD5E1}
+tr.oos td{opacity:.6}tr.oos td:last-child,tr.oos td:nth-last-child(2){opacity:1}
+.alert.ok{background:#EFF6FF;border-color:#BFDBFE;color:#1E3A8A}

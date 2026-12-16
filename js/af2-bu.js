@@ -22,7 +22,7 @@ function buCompute() {
     var bu = (a.bu || a.title || '\u2014').trim();
     d.controls.forEach(function (c) {
       if (!repo[c.code]) { orphans++; return; }
-      items.push({ bu: bu, audit: a, control: c, st: controlState(a.id, c) });
+      items.push({ bu: bu, audit: a, control: c, st: controlState(a.id, c), oos: !!c.oos });
     });
   });
   if (BU_UI.latest) {
@@ -32,15 +32,15 @@ function buCompute() {
   }
   var out = { bus: [], cell: {}, buYear: {}, orphans: orphans };
   items.forEach(function (x) {
-    var row = out.cell[x.control.code] = out.cell[x.control.code] || {}, c = row[x.bu] = row[x.bu] || { state: 'green', items: [] }, s = buState(x.st);
-    c.items.push(x); if (BU_RANK[s] >= BU_RANK[c.state] && (s !== 'green' || c.items.length === 1)) c.state = s;
+    var row = out.cell[x.control.code] = out.cell[x.control.code] || {}, c = row[x.bu] = row[x.bu] || { state: 'green', items: [], na: true }, s = buState(x.st);
+    c.items.push(x); if (!x.oos) { c.na = false; if (BU_RANK[s] >= BU_RANK[c.state] && (s !== 'green' || c.items.filter(function (z) { return !z.oos; }).length === 1)) c.state = s; }
     if (out.bus.indexOf(x.bu) < 0) out.bus.push(x.bu);
     out.buYear[x.bu] = Math.max(out.buYear[x.bu] || 0, +x.audit.year);
   });
   out.bus.sort(function (a, b) { return a.localeCompare(b); });
   return out;
 }
-var BU_CELL = { green: ['\u2713', 'Pass'], orange: ['\u2717', 'Fail'], red: ['\u26a0', 'Non en place'], todo: ['\u2026', '\u00c0 tester'] };
+var BU_CELL = { green: ['\u2713', 'Pass'], orange: ['\u2717', 'Fail'], red: ['\u26a0', 'Non en place'], todo: ['\u2026', '\u00c0 tester'], na: ['N/A', 'Hors p\u00e9rim\u00e8tre'] };
 function buPct(a, n) { return n ? Math.round(100 * a / n) + '%' : '\u2014'; }
 function buBad(s) { return s === 'red' || s === 'orange'; }
 
@@ -77,7 +77,7 @@ function vBUMatrix() {
   if (!D.bus.length) return h + '<div class="card"><p class="empty">Aucun audit BU pour ce filtre. Cr\u00e9ez un audit de type \u00ab BU \u00bb dans le plan d\'audit, puis ajoutez ses contr\u00f4les depuis le programme commun (\u00e9tape Interviews / Work Program). Les audits en cours ne sont affich\u00e9s que si la case est coch\u00e9e.</p></div>';
   var rows = S.buRepo.filter(function (r) { return (!BU_UI.dom || r.domain === BU_UI.dom) && (!BU_UI.keyOnly || r.key); });
   var keys = S.buRepo.filter(function (r) { return r.key && (!BU_UI.dom || r.domain === BU_UI.dom); });
-  var per = {}; D.bus.forEach(function (b) { per[b] = { kc: 0, kb: 0, ac: 0, ab: 0, ac_n: 0 }; });
+  var per = {}; D.bus.forEach(function (b) { per[b] = { kc: 0, kb: 0, ac: 0, ab: 0, ac_n: 0, nk: 0 }; });
   var pats = [], body = '', lastDom = null;
   rows.forEach(function (r) {
     var row = D.cell[r.code] || {}, cov = 0, bad = 0, assessed = 0, names = [];
@@ -85,25 +85,28 @@ function vBUMatrix() {
     body += '<tr><td><div class="bu-cn"><span class="code">' + esc(r.code) + '</span><div><span class="tt">' + esc(buLabel(r)) + '</span>' + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '<div class="muted sm" title="' + esc(r.objective) + '">' + esc(r.objective) + '</div></div></div></td>';
     D.bus.forEach(function (b) {
       var c = row[b], selc = BU_UI.sel && BU_UI.sel.c === r.code && BU_UI.sel.b === b;
-      if (c) { cov++; per[b].ac_n++; if (c.state !== 'todo') assessed++; if (buBad(c.state)) { bad++; names.push(b); per[b].ab++; } if (r.key) { per[b].kc++; if (buBad(c.state)) per[b].kb++; } }
-      body += '<td class="bu-c">' + (c ? '<button type="button" class="bu-cell bs-' + c.state + (selc ? ' sel' : '') + '" data-act="bu-cell" data-c="' + esc(r.code) + '" data-b="' + esc(b) + '" title="' + BU_CELL[c.state][1] + '"><b>' + BU_CELL[c.state][0] + '</b><small>' + BU_CELL[c.state][1] + '</small></button>'
+      if (c && c.na) { if (r.key) per[b].nk++; }
+      else if (c) { cov++; per[b].ac_n++; if (c.state !== 'todo') assessed++; if (buBad(c.state)) { bad++; names.push(b); per[b].ab++; } if (r.key && c.state !== 'todo') { per[b].kc++; if (buBad(c.state)) per[b].kb++; } }
+      var cst = c ? (c.na ? 'na' : c.state) : ''; body += '<td class="bu-c">' + (c ? '<button type="button" class="bu-cell bs-' + cst + (selc ? ' sel' : '') + '" data-act="bu-cell" data-c="' + esc(r.code) + '" data-b="' + esc(b) + '" title="' + BU_CELL[cst][1] + '"><b>' + BU_CELL[cst][0] + '</b><small>' + BU_CELL[cst][1] + '</small></button>'
         : '<span class="bu-gap' + (r.key ? ' key' : '') + '" title="' + (r.key ? 'Contr\u00f4le cl\u00e9 non couvert' : 'Non couvert') + '">' + (r.key ? 'non couvert' : '\u00b7') + '</span>') + '</td>';
     });
     var flag = bad >= 2;
     if (flag) pats.push({ r: r, bad: bad, names: names, cov: cov });
     body += '<td class="bu-t">' + (cov ? '<b>' + bad + '/' + cov + '</b> <small>anomalie(s)</small>' : '<span class="muted">\u2014</span>') + (flag ? ' <span class="bu-pat">\u25c6 Pattern</span>' : '') + '</td></tr>';
   });
-  var foot = '<tr class="bu-foot"><td>Contr\u00f4les cl\u00e9s couverts</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kc + '/' + keys.length + '</b><small>' + buPct(per[b].kc, keys.length) + '</small></td>'; }).join('') + '<td></td></tr>' +
+  var foot = '<tr class="bu-foot"><td>Contr\u00f4les cl\u00e9s test\u00e9s</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kc + '/' + (keys.length - per[b].nk) + '</b><small>' + buPct(per[b].kc, keys.length - per[b].nk) + '</small></td>'; }).join('') + '<td></td></tr>' +
     '<tr class="bu-foot"><td>Anomalies sur contr\u00f4les cl\u00e9s</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].kb + '/' + per[b].kc + '</b><small>' + buPct(per[b].kb, per[b].kc) + '</small></td>'; }).join('') + '<td></td></tr>' +
     '<tr class="bu-foot"><td>Anomalies, tous contr\u00f4les</td>' + D.bus.map(function (b) { return '<td class="bu-c"><b>' + per[b].ab + '/' + per[b].ac_n + '</b><small>' + buPct(per[b].ab, per[b].ac_n) + '</small></td>'; }).join('') + '<td></td></tr>';
   var head = '<tr><th>Contr\u00f4le</th>' + D.bus.map(function (b) { return '<th class="bu-c"><div class="bu-bn">' + esc(b) + '</div><small>' + D.buYear[b] + '</small></th>'; }).join('') + '<th class="bu-t">Toutes BU</th></tr>';
-  var kcov = 0, kbad = 0, ktot = keys.length * D.bus.length;
+  var kcov = 0, kbad = 0, ktot = 0; D.bus.forEach(function (b) { ktot += keys.length - per[b].nk; });
   D.bus.forEach(function (b) { kcov += per[b].kc; kbad += per[b].kb; });
+  var inc = buIncomplete();
+  if (inc.length) h += '<div class="alert">' + inc.length + ' audit(s) de BU ne contiennent pas tout le programme commun (' + esc(inc.map(function (a) { return a.bu || a.title; }).join(', ')) + '). ' + (canEdit() ? '<button type="button" class="bp sm" data-act="bu-all">Compl\u00e9ter avec le programme complet</button>' : '') + '</div>';
   var orl = buOrphanList();
   if (orl.length) h += '<div class="alert">' + orl.length + ' contr\u00f4le(s) d\'audits de BU ne sont pas rattach\u00e9s au programme commun et n\'apparaissent donc pas ici. ' + (canEdit() ? '<button type="button" class="bp sm" data-act="bu-orph">Rattacher</button>' : '') + '</div>';
-  h += '<div class="kpis">' + kpi(D.bus.length, 'BU audit\u00e9es') + kpi(buPct(kcov, ktot), 'Couverture des contr\u00f4les cl\u00e9s', 'done', kcov + ' sur ' + ktot + ' (' + keys.length + ' cl\u00e9s \u00d7 ' + D.bus.length + ' BU)') +
+  h += '<div class="kpis">' + kpi(D.bus.length, 'BU audit\u00e9es') + kpi(buPct(kcov, ktot), 'Contr\u00f4les cl\u00e9s test\u00e9s', 'done', kcov + ' sur ' + ktot + ' (' + keys.length + ' cl\u00e9s \u00d7 ' + D.bus.length + ' BU)') +
     kpi(kbad, 'Anomalies sur contr\u00f4les cl\u00e9s', 'red', buPct(kbad, kcov) + ' des cl\u00e9s test\u00e9es') + kpi(pats.length, 'Contr\u00f4les en pattern', 'orange', 'anomalie dans \u2265 2 BU') + '</div>';
-  h += '<div class="card"><div class="ch"><h2>Contr\u00f4les \u00d7 BU</h2><div class="bu-leg"><span><i class="bs-green"></i>Pass</span><span><i class="bs-orange"></i>Fail</span><span><i class="bs-red"></i>Non en place</span><span><i class="bs-todo"></i>\u00c0 tester</span><span class="bu-gap key">non couvert = cl\u00e9 manquante</span></div></div>' +
+  h += '<div class="card"><div class="ch"><h2>Contr\u00f4les \u00d7 BU</h2><div class="bu-leg"><span><i class="bs-green"></i>Pass</span><span><i class="bs-orange"></i>Fail</span><span><i class="bs-red"></i>Non en place</span><span><i class="bs-todo"></i>\u00c0 tester</span><span><i class="bs-na"></i>N/A</span><span class="bu-gap key">non couvert = cl\u00e9 manquante</span></div></div>' +
     '<div class="tbw"><table class="tb bu"><thead>' + head + '</thead><tbody>' + (body || '<tr><td colspan="' + (D.bus.length + 2) + '" class="empty">Aucun contr\u00f4le pour ce filtre.</td></tr>') + foot + '</tbody></table></div>' +
     '<p class="muted sm bu-note">' + (BU_UI.final ? 'Ma\u00eetrise \u00e0 date : un contr\u00f4le rem\u00e9di\u00e9 (toutes actions cl\u00f4tur\u00e9es) appara\u00eet en Pass.' : 'Ma\u00eetrise initiale : r\u00e9sultat de l\'audit, sans tenir compte des actions.') + ' Cliquez une cellule pour le d\u00e9tail.' +
     (D.orphans ? ' ' + D.orphans + ' contr\u00f4le(s) d\'audits BU ne figurent pas dans le r\u00e9f\u00e9rentiel (code inconnu) et sont ignor\u00e9s.' : '') + '</p></div>';
@@ -233,3 +236,21 @@ function buOrphForm() {
     toast(n + ' contr\u00f4le(s) rattach\u00e9(s)'); render();
   });
 }
+
+// -- Programme complet dans chaque audit de BU ; l'auditeur sort du perimetre ce qui ne s'applique pas
+function buMissing(d) { var have = {}; d.controls.forEach(function (c) { have[c.code] = 1; }); return (S.buRepo || []).filter(function (r) { return !have[r.code]; }); }
+function buLoadProgram(d) {
+  var miss = buMissing(d);
+  miss.forEach(function (r) { d.controls.push(normControl({ processId: buDomId(r.domain), subProcess: r.process, code: r.code, desc: r.objective, existing: true })); });
+  return miss.length;
+}
+async function buCompleteAll() {
+  var n = 0, c = 0;
+  for (var i = 0; i < S.plan.length; i++) {
+    var a = S.plan[i]; if (a.type !== 'BU') continue;
+    var d = Store.getAudit(a.id), k = buLoadProgram(d);
+    if (k) { n += k; c++; await Store.saveAudit(a.id); }
+  }
+  toast(n ? n + ' contr\u00f4le(s) ajout\u00e9(s) dans ' + c + ' audit(s) de BU' : 'Tous les audits de BU contiennent d\u00e9j\u00e0 le programme complet'); render();
+}
+function buIncomplete() { var l = []; S.plan.forEach(function (a) { var d = S.auditData[a.id]; if (a.type === 'BU' && d && buMissing(d).length) l.push(a); }); return l; }

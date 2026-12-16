@@ -310,6 +310,10 @@ function vAudit() {
   return h;
 }
 
+function oosCell(i, c, ed) {
+  return '<select data-e="c" data-c="' + i + '" data-k="oos" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="P\u00e9rim\u00e8tre">' + opts([{ v: '0', l: 'Dans le p\u00e9rim\u00e8tre' }, { v: '1', l: 'Hors p\u00e9rim\u00e8tre' }], c.oos ? '1' : '0') + '</select>' +
+    (c.oos ? '<input data-e="c" data-c="' + i + '" data-k="oosReason" value="' + esc(c.oosReason || '') + '" placeholder="Motif (obligatoire)"' + (ed ? '' : ' readonly') + ' aria-label="Motif">' : '');
+}
 function buCodeSel(i, c, ed) {
   var known = S.buRepo.some(function (r) { return r.code === c.code; });
   return '<select data-e="c" data-c="' + i + '" data-k="code" data-bulink="1" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="Control #">' +
@@ -320,9 +324,12 @@ function itwTable(a, d) {
   var ed = canEdit(), bu = a.type === 'BU';   // audit de BU : pas de risque, owner, type ni fréquence
   var groups = (a.processIds || []).slice();
   d.controls.forEach(function (c) { if (groups.indexOf(c.processId) < 0) groups.push(c.processId); });
+  if (bu && ed && !d.controls.length && (S.buRepo || []).length) { buLoadProgram(d); saveAuditSoon(); }
   var nDesign = d.controls.filter(function (c) { return !c.existing; }).length;
   var h = '<div class="blk"><div class="ch"><h3>Contrôles identifiés</h3><div class="mini"><span class="m-todo">' + d.controls.length + ' contrôle(s)</span>' +
     (nDesign ? '<span class="m-red">' + nDesign + ' à mettre en place</span>' : '') + '</div>' + (ed ? '<button type="button" class="bp" data-act="c-new">+ Ajouter un contrôle</button>' : '') + '</div>' + xlBar();
+  if (bu) { var nOos = d.controls.filter(function (c) { return c.oos; }).length, nMiss = buMissing(d).length;
+    h += '<div class="alert' + (nMiss ? '' : ' ok') + '">Programme commun : tous les contr\u00f4les doivent figurer ici. Mettez \u00ab Hors p\u00e9rim\u00e8tre \u00bb (avec un motif) ceux qui ne s\'appliquent pas \u00e0 cette BU.' + (nOos ? ' <b>' + nOos + ' hors p\u00e9rim\u00e8tre.</b>' : '') + (d.controls.some(function (c) { return c.oos && !String(c.oosReason || '').trim(); }) ? ' <b class="cnt-red">Motif manquant sur ' + d.controls.filter(function (c) { return c.oos && !String(c.oosReason || '').trim(); }).length + ' contr\u00f4le(s).</b>' : '') + (nMiss && ed ? ' ' + nMiss + ' contr\u00f4le(s) du programme manquant(s) <button type="button" class="bp sm" data-act="bu-load">Ajouter les manquants</button>' : '') + '</div>'; }
   if (!bu && ed && !activeProcs().length) h += '<div class="alert">Aucun process dans le référentiel : allez dans Paramètres et cliquez sur « Charger le référentiel », puis revenez ici.</div>';
   var riskOpts = sortedRisks().map(function (r) { return { v: r.id, l: (r.ref ? r.ref + ' – ' : '') + r.title }; });
   if (!bu && !riskOpts.length) h += '<div class="alert">Aucun risque URD défini : saisissez-les dans Environnement de risque pour pouvoir renseigner le Risk #.</div>';
@@ -332,15 +339,15 @@ function itwTable(a, d) {
     h += '<div class="pgrp"><div class="pgh"><span class="pgn">' + esc(procName(pid)) + '</span><span class="muted sm">' + rows.length + ' contrôle(s)</span>' +
       (ed ? '<button type="button" class="bs sm" data-act="c-add" data-p="' + esc(pid) + '">+ Contrôle</button>' : '') + '</div>';
     if (rows.length) {
-      h += '<div class="tscroll"><table class="tb ed itw' + (bu ? ' itw-bu' : '') + '"><thead><tr><th>' + (bu ? 'Process' : 'Sous-processus') + '</th>' + (bu ? '' : '<th>Risk #</th><th>Risk description</th>') + '<th>Control #</th><th>Existant</th><th>Control description</th>' + (bu ? '' : '<th>Owner</th><th>Type</th><th>Fréquence</th>') + '<th></th></tr></thead><tbody>';
+      h += '<div class="tscroll"><table class="tb ed itw' + (bu ? ' itw-bu' : '') + '"><thead><tr><th>' + (bu ? 'Process' : 'Sous-processus') + '</th>' + (bu ? '' : '<th>Risk #</th><th>Risk description</th>') + '<th>Control #</th><th>Existant</th><th>Control description</th>' + (bu ? '<th>P\u00e9rim\u00e8tre</th>' : '<th>Owner</th><th>Type</th><th>Fréquence</th>') + '<th></th></tr></thead><tbody>';
       rows.forEach(function (x) {
         var c = x.c, i = x.i;
-        h += '<tr class="' + (c.existing ? '' : 'design') + '"><td>' + cin(i, 'subProcess', c.subProcess, ed) + '</td>' +
+        h += '<tr class="' + (c.existing ? '' : 'design') + (c.oos ? ' oos' : '') + '"><td>' + cin(i, 'subProcess', c.subProcess, ed) + '</td>' +
           (bu ? '' : '<td><select data-e="c" data-c="' + i + '" data-k="riskId"' + (ed ? '' : ' disabled') + ' aria-label="Risk #">' + opts(riskOpts, c.riskId, '—') + '</select></td>' +
           '<td>' + cin(i, 'riskDesc', c.riskDesc, ed, true) + '</td>') + '<td>' + (bu ? buCodeSel(i, c, ed) : cin(i, 'code', c.code, ed)) + '</td>' +
           '<td><select data-e="c" data-c="' + i + '" data-k="existing" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="Existant">' + opts([{ v: '1', l: 'Oui' }, { v: '0', l: 'Non' }], c.existing ? '1' : '0') + '</select>' +
           (c.existing ? '' : '<div class="di-tag">À mettre en place</div>') + '</td>' +
-          '<td>' + cin(i, 'desc', c.desc, ed, true) + '</td>' + (bu ? '' : '<td>' + cin(i, 'owner', c.owner, ed) + '</td>' +
+          '<td>' + cin(i, 'desc', c.desc, ed, true) + '</td>' + (bu ? '<td>' + oosCell(i, c, ed) + '</td>' : '<td>' + cin(i, 'owner', c.owner, ed) + '</td>' +
           '<td><select data-e="c" data-c="' + i + '" data-k="ctype"' + (ed ? '' : ' disabled') + ' aria-label="Type">' + opts(AF2.CTYPES, c.ctype, '—') + '</select></td>' +
           '<td><select data-e="c" data-c="' + i + '" data-k="freq"' + (ed ? '' : ' disabled') + ' aria-label="Fréquence">' + opts(AF2.FREQS, c.freq, '—') + '</select></td>') +
           '<td>' + (ed ? '<button type="button" class="ic dg" title="Supprimer le contrôle" data-act="c-del" data-c="' + i + '">✕</button>' : '') + '</td></tr>';
@@ -372,7 +379,7 @@ function ctrlChips(d, ids, auditId) {
 }
 function wpTable(a, d) {
   var ed = canEdit();
-  var untested = d.controls.filter(function (c) { return c.existing && !testsForControl(d, c.id).length; });
+  var untested = d.controls.filter(function (c) { return c.existing && !c.oos && !testsForControl(d, c.id).length; });
   var h = '<div class="blk"><div class="ch"><h3>Programme de tests</h3>' + (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + xlBar();
   if (!d.controls.length) h += '<div class="alert">Identifiez d\'abord les contrôles à l\'étape Interviews.</div>';
   else if (untested.length) h += '<div class="alert">' + untested.length + ' contrôle(s) existant(s) sans test : ' + untested.map(function (c) { return '<b>' + esc(c.code || '?') + '</b>'; }).join(', ') + '</div>';
@@ -386,7 +393,7 @@ function wpTable(a, d) {
 }
 function ctrlChecklist(d, selected, filterFn, note) {
   var groups = {};
-  d.controls.forEach(function (c) { if (!filterFn || filterFn(c)) (groups[c.processId] = groups[c.processId] || []).push(c); });
+  d.controls.forEach(function (c) { if ((!filterFn || filterFn(c)) && !c.oos) (groups[c.processId] = groups[c.processId] || []).push(c); });
   var keys = Object.keys(groups);
   if (!keys.length) return '<span class="muted">' + (note || 'Aucun contrôle disponible.') + '</span>';
   return keys.map(function (pid) {
@@ -991,6 +998,8 @@ document.addEventListener('click', function (e) {
     'bu-tab': function () { BU_UI.tab = t.dataset.k; render(); },
     'bu-new': function () { buForm(null); },
     'bu-orph': function () { buOrphForm(); },
+    'bu-all': function () { busy(buCompleteAll); },
+    'bu-load': function () { var a = auditById(UI.auditId), d = Store.getAudit(a.id); var n = buLoadProgram(d); toast(n + ' contr\u00f4le(s) ajout\u00e9(s)'); render(); saveAuditSoon(); },
     'bu-edit': function () { buForm(S.buRepo.find(function (x) { return x.id === id; })); },
     'bu-pick': function () { document.querySelectorAll('#fm input[name=rc]').forEach(function (x) { x.checked = t.dataset.k === 'all' || (t.dataset.k === 'key' && x.dataset.key === '1'); }); },
     'bu-mode': function () { BU_UI.final = t.dataset.k === 'final'; render(); },
@@ -1113,7 +1122,7 @@ document.addEventListener('click', function (e) {
 function setCtrlField(t) {
   var d = Store.getAudit(UI.auditId), c = d.controls[+t.dataset.c];
   if (t.dataset.bulink) { var rr0 = S.buRepo.find(function (x) { return x.code === t.value; }); if (rr0) buLink(c, rr0); saveAuditSoon(); return; }
-  c[t.dataset.k] = t.dataset.k === 'existing' ? t.value === '1' : t.value;
+  c[t.dataset.k] = (t.dataset.k === 'existing' || t.dataset.k === 'oos') ? t.value === '1' : t.value;
   saveAuditSoon();
 }
 // Cartographie : glisser-déposer des risques dans la grille (souris et tactile)
