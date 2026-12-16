@@ -5,6 +5,7 @@
 var BU_UI = { tab: 'matrix', years: [], latest: true, wip: false, final: false, dom: '', keyOnly: false, sel: null };
 var BU_RANK = { red: 3, orange: 2, todo: 1, green: 0 };
 
+function buLabel(r) { return r.process + (r.name && r.name !== r.process ? ' \u2013 ' + r.name : ''); }
 function buYears() { var y = {}; S.plan.forEach(function (a) { if (a.type === 'BU') y[a.year] = 1; }); return Object.keys(y).sort(); }
 function buState(st) { return BU_UI.final ? st.state : st.base; }
 function buDomains() { var seen = [], l = []; (S.buRepo || []).forEach(function (r) { if (seen.indexOf(r.domain) < 0) { seen.push(r.domain); l.push(r.domain); } }); return l; }
@@ -57,7 +58,7 @@ function vBURepo() {
   var ed = canEdit(), nk = S.buRepo.filter(function (r) { return r.key; }).length;
   var h = '<div class="card"><div class="ch"><h2>R\u00e9f\u00e9rentiel des contr\u00f4les BU</h2><span class="muted sm">' + S.buRepo.length + ' contr\u00f4les \u00b7 ' + nk + ' cl\u00e9s \u00b7 ' + (S.buRepo.length - nk) + ' non cl\u00e9s</span></div><div class="tbw"><table class="tb"><thead><tr><th style="width:8%">ID</th><th style="width:18%">Domaine</th><th style="width:18%">Process</th><th>Objectif de contr\u00f4le</th><th style="width:12%">Classification</th></tr></thead><tbody>';
   S.buRepo.forEach(function (r) {
-    h += '<tr><td><span class="code">' + esc(r.code) + '</span></td><td class="sm">' + esc(r.domain) + '</td><td class="sm">' + esc(r.process) + '</td><td class="sm">' + esc(r.objective) + '</td><td>' +
+    h += '<tr><td><span class="code">' + esc(r.code) + '</span></td><td class="sm">' + esc(r.domain) + '</td><td class="sm">' + esc(buLabel(r)) + '</td><td class="sm">' + esc(r.objective) + '</td><td>' +
       (ed ? '<select data-burk="' + esc(r.id) + '"><option value="1"' + (r.key ? ' selected' : '') + '>Cl\u00e9</option><option value="0"' + (r.key ? '' : ' selected') + '>Non cl\u00e9</option></select>' : (r.key ? '<span class="bu-key">Cl\u00e9</span>' : 'Non cl\u00e9')) + '</td></tr>';
   });
   return h + '</tbody></table></div></div>';
@@ -81,7 +82,7 @@ function vBUMatrix() {
   rows.forEach(function (r) {
     var row = D.cell[r.code] || {}, cov = 0, bad = 0, assessed = 0, names = [];
     if (r.domain !== lastDom) { body += '<tr class="dhr"><td colspan="' + (D.bus.length + 2) + '"><div class="dh">' + esc(r.domain) + '</div></td></tr>'; lastDom = r.domain; }
-    body += '<tr><td><div class="bu-cn"><span class="code">' + esc(r.code) + '</span><div><span class="tt">' + esc(r.process) + '</span>' + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '<div class="muted sm" title="' + esc(r.objective) + '">' + esc(r.objective) + '</div></div></div></td>';
+    body += '<tr><td><div class="bu-cn"><span class="code">' + esc(r.code) + '</span><div><span class="tt">' + esc(buLabel(r)) + '</span>' + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '<div class="muted sm" title="' + esc(r.objective) + '">' + esc(r.objective) + '</div></div></div></td>';
     D.bus.forEach(function (b) {
       var c = row[b], selc = BU_UI.sel && BU_UI.sel.c === r.code && BU_UI.sel.b === b;
       if (c) { cov++; per[b].ac_n++; if (c.state !== 'todo') assessed++; if (buBad(c.state)) { bad++; names.push(b); per[b].ab++; } if (r.key) { per[b].kc++; if (buBad(c.state)) per[b].kb++; } }
@@ -107,7 +108,7 @@ function vBUMatrix() {
   if (pats.length) {
     pats.sort(function (x, y) { return y.bad - x.bad || (y.r.key ? 1 : 0) - (x.r.key ? 1 : 0); });
     h += '<div class="card"><div class="ch"><h2>Patterns identifi\u00e9s</h2><span class="muted sm">Contr\u00f4les en anomalie dans au moins 2 BU</span></div><div class="bu-pats">' +
-      pats.map(function (x) { return '<div class="bu-p"><div><span class="code">' + esc(x.r.code) + '</span> <b>' + esc(x.r.process) + '</b>' + (x.r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '</div><span class="muted sm">' + esc(x.r.domain) + '</span><div class="bu-pb"><span class="bu-pat">' + x.bad + ' / ' + x.cov + ' BU</span> ' +
+      pats.map(function (x) { return '<div class="bu-p"><div><span class="code">' + esc(x.r.code) + '</span> <b>' + esc(buLabel(x.r)) + '</b>' + (x.r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '</div><span class="muted sm">' + esc(x.r.domain) + '</span><div class="bu-pb"><span class="bu-pat">' + x.bad + ' / ' + x.cov + ' BU</span> ' +
         x.names.map(function (n) { return '<span class="chip-s">' + esc(n) + '</span>'; }).join('') + '</div></div>'; }).join('') + '</div></div>';
   }
   if (BU_UI.sel && D.cell[BU_UI.sel.c] && D.cell[BU_UI.sel.c][BU_UI.sel.b]) {
@@ -130,7 +131,7 @@ function buPicker(a, d, domId) {
   var byDom = {}; list.forEach(function (r) { (byDom[r.domain] = byDom[r.domain] || []).push(r); });
   var body = '<form id="fm" class="fm"><div class="full"><button type="button" class="bs sm" data-act="bu-pick" data-k="key">Cocher les cl\u00e9s</button> <button type="button" class="bs sm" data-act="bu-pick" data-k="all">Tout cocher</button> <button type="button" class="bs sm" data-act="bu-pick" data-k="none">D\u00e9cocher</button></div><div class="full bu-pickl">' +
     Object.keys(byDom).map(function (dm) { return '<div class="dgp"><div class="dgt">' + esc(dm) + '</div>' + byDom[dm].map(function (r) {
-      return '<label><input type="checkbox" name="rc" value="' + esc(r.code) + '"' + (r.key ? ' checked' : '') + ' data-key="' + (r.key ? 1 : 0) + '"> <span class="code">' + esc(r.code) + '</span> ' + esc(r.process) + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '</label>'; }).join('') + '</div>'; }).join('') + '</div></form>';
+      return '<label><input type="checkbox" name="rc" value="' + esc(r.code) + '"' + (r.key ? ' checked' : '') + ' data-key="' + (r.key ? 1 : 0) + '"> <span class="code">' + esc(r.code) + '</span> ' + esc(buLabel(r)) + (r.key ? ' <span class="bu-key">Cl\u00e9</span>' : '') + '</label>'; }).join('') + '</div>'; }).join('') + '</div></form>';
   modal('Ajouter des contr\u00f4les du programme BU', body, function () {
     var sel = Array.prototype.map.call(document.querySelectorAll('#fm input[name=rc]:checked'), function (x) { return x.value; });
     if (!sel.length) { toast('Aucun contr\u00f4le coch\u00e9'); return false; }
@@ -153,8 +154,9 @@ async function buImportRepo(file) {
     var r = rows[i], code = g(r, ['Control ID', 'ID', 'Code']);
     if (!code) continue;
     var ex = S.buRepo.find(function (x) { return x.code === code; });
-    var o = { id: ex ? ex.id : 'bur_' + code, code: code, domain: g(r, ['Domain', 'Domaine']), process: g(r, ['Process', 'Processus']) || g(r, ['Control Name']),
-      objective: g(r, ['Control Objective', 'Objectif']), key: /^key$|^cl[e\u00e9]$/i.test(g(r, ['Classification', 'Key / Non-key'])) };
+    var cl = g(r, ['Classification', 'Key / Non-key']);
+    var o = { id: ex ? ex.id : 'bur_' + code, code: code, domain: g(r, ['Domain', 'Domaine']), process: g(r, ['Process', 'Processus']) || g(r, ['Control Name']), name: g(r, ['Control Name', 'Nom du contr\u00f4le']),
+      objective: g(r, ['Control Objective', 'Objectif']), key: cl ? /^key$|^cl[e\u00e9]$/i.test(cl) : true };
     await Store.save('buRepo', o); if (ex) upd++; else n++;
   }
   toast('R\u00e9f\u00e9rentiel BU : ' + n + ' ajout\u00e9(s), ' + upd + ' mis \u00e0 jour'); render();

@@ -10,10 +10,10 @@ var RC = { green: '#00B050', orange: '#ED7D31', red: '#C00000', navy: '#363B6E',
 var RT = {
   en: { title: 'Controls Environment', mi: 'Mi', mf: 'Mf', green: 'In place / Remediated', orange: 'To be strengthened', red: 'To be implemented',
     closedDue: 'Actions closed — due by', of: 'of', open: 'open', overdue: 'overdue', openLvl: '-risk open', exec: 'execution rate', byLvl: 'Remediation actions by risk level',
-    closed: 'Closed', opn: 'Open', high: 'High', medium: 'Medium', low: 'Low', none: 'Not rated', all: 'all due dates', noData: 'No action in scope' },
+    closed: 'Closed', opn: 'Open', severe: 'Severe', significant: 'Significant', moderate: 'Moderate', low: 'Low', none: 'Not rated', all: 'all due dates', noData: 'No action in scope' },
   fr: { title: 'Environnement de contrôle', mi: 'Mi', mf: 'Mf', green: 'En place / Remédié', orange: 'À renforcer', red: 'À mettre en place',
     closedDue: 'Actions clôturées — échéance au plus tard', of: 'sur', open: 'ouvertes', overdue: 'en retard', openLvl: ' ouvertes', exec: 'taux de réalisation', byLvl: 'Actions de remédiation par niveau de risque',
-    closed: 'Clôturées', opn: 'Ouvertes', high: 'High', medium: 'Medium', low: 'Low', none: 'Non classé', all: 'toutes échéances', noData: 'Aucune action dans le périmètre' }
+    closed: 'Clôturées', opn: 'Ouvertes', severe: 'Severe', significant: 'Significant', moderate: 'Moderate', low: 'Low', none: 'Non classé', all: 'toutes échéances', noData: 'Aucune action dans le périmètre' }
 };
 
 function rpInit() {
@@ -88,14 +88,14 @@ function actionStats() {
     var d = actionDue(x); return d && d <= end;
   });
   var lv = {};
-  ['high', 'medium', 'low', ''].forEach(function (k) { lv[k] = { closed: 0, open: 0 }; });
+  ['severe', 'significant', 'moderate', 'low', ''].forEach(function (k) { lv[k] = { closed: 0, open: 0 }; });
   pop.forEach(function (x) { var k = actionLevel(x); if (!lv[k]) k = ''; lv[k][x.status === 'closed' ? 'closed' : 'open']++; });
   var closed = pop.filter(function (x) { return x.status === 'closed'; }).length;
   return { pop: pop, end: end, label: end ? quarterOf(end) : '', closed: closed, open: pop.length - closed,
     overdue: pop.filter(function (x) { return actionLate(x); }).length, lv: lv,
     noDue: S.actions.filter(function (x) { return !actionDue(x); }).length };
 }
-function donut(cx, cy, R, closed, open) {
+function rpDonut(cx, cy, R, closed, open) {
   var tot = closed + open, s = '', r = R - 11, c = 2 * Math.PI * r;
   if (!tot) return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#E5E7EB" stroke-width="22"/>';
   s += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + RC.open + '" stroke-width="22"/>';
@@ -114,21 +114,22 @@ function statsSVG(st, lang) {
   s += '<text x="44" y="234" font-size="16" fill="#333">' + st.closed + ' ' + T.of + ' ' + st.pop.length + ' · ' + st.open + ' ' + T.open + (st.overdue ? ' (' + st.overdue + ' ' + T.overdue + ')' : '') + '</text>';
   // Carte 2 : ouvertes par niveau
   s += '<rect x="450" y="22" width="414" height="270" fill="#ECEEF5" stroke="#E2E5EE"/>';
-  var rows = [['high', '#C0392B'], ['medium', '#E67E22'], ['low', '#16A34A']].filter(function (k, i) { return i < 2 || st.lv.low.open; });
+  var rows = [['severe', '#8B1A1A'], ['significant', '#D9480F'], ['moderate', '#D99A00'], ['low', '#16A34A']].filter(function (k, i) { return i < 3 || st.lv.low.open; });
+  var rsp = rows.length === 4 ? 62 : 80;
   rows.forEach(function (k, i) {
-    var l = st.lv[k[0]], y = 92 + i * 82, tot = l.closed + l.open;
-    s += '<text x="482" y="' + (y + 22) + '" font-size="64" font-weight="700" fill="' + k[1] + '">' + l.open + '</text>';
-    s += '<text x="566" y="' + y + '" font-size="19" font-weight="700" fill="#111">' + T[k[0]] + T.openLvl + '</text>';
-    s += '<text x="566" y="' + (y + 26) + '" font-size="16" fill="#333">(' + pct(l.closed, tot) + '% ' + T.exec + ')</text>';
+    var l = st.lv[k[0]], y = 70 + i * rsp, tot = l.closed + l.open;
+    s += '<text x="482" y="' + (y + 24) + '" font-size="48" font-weight="700" fill="' + k[1] + '">' + l.open + '</text>';
+    s += '<text x="566" y="' + (y + 6) + '" font-size="18" font-weight="700" fill="#111">' + T[k[0]] + T.openLvl + '</text>';
+    s += '<text x="566" y="' + (y + 28) + '" font-size="15" fill="#333">(' + pct(l.closed, tot) + '% ' + T.exec + ')</text>';
   });
   // Donuts
   s += '<text x="90" y="340" font-size="19" font-weight="700" fill="#0F2A44">' + T.byLvl + '</text>';
-  var lv = [['high', '#C00000'], ['medium', '#E67E22'], ['low', '#16A34A']];
+  var lv = [['severe', '#8B1A1A'], ['significant', '#D9480F'], ['moderate', '#D99A00'], ['low', '#16A34A']];
   if (st.lv[''].closed + st.lv[''].open) lv.push(['', '#6B7280']);
-  var cxs = lv.length === 4 ? [160, 340, 520, 700] : [200, 420, 640];
+  var cxs = lv.length === 5 ? [96, 268, 440, 612, 784] : [140, 330, 520, 710];
   lv.forEach(function (k, i) {
     var l = st.lv[k[0]], tot = l.closed + l.open, cx = cxs[i], cy = 430;
-    s += donut(cx, cy, 80, l.closed, l.open);
+    s += rpDonut(cx, cy, 80, l.closed, l.open);
     s += '<text x="' + cx + '" y="' + (cy + 9) + '" text-anchor="middle" font-size="26" font-weight="700" fill="#111" letter-spacing="1">' + (tot ? pct(l.closed, tot) + '%' : '—') + '</text>';
     s += '<text x="' + cx + '" y="' + (cy + 108) + '" text-anchor="middle" font-size="20" font-weight="700" fill="' + k[1] + '" letter-spacing="2">' + (k[0] ? T[k[0]] : T.none) + '</text>';
     s += '<text x="' + cx + '" y="' + (cy + 128) + '" text-anchor="middle" font-size="13" fill="#555">' + l.closed + ' ' + T.closed.toLowerCase() + (l.open ? ' · ' + l.open + ' ' + T.opn.toLowerCase() : '') + '</text>';
@@ -224,7 +225,7 @@ function vReportActions(r) {
     '<label class="inl"><input type="checkbox" data-rpck="legacy"' + (r.legacy ? ' checked' : '') + '> Inclure les actions legacy</label></div>';
   h += '<div class="card"><div class="ch"><h2>Mise en place des plans d\'action</h2><button type="button" class="bs sm" data-act="rp-png" data-id="rp-act" data-name="Action_Plans">⤓ PNG</button></div>' +
     '<div id="rp-act" class="svgbox sv2">' + statsSVG(st, r.lang) + '</div>' +
-    '<p class="muted sm">Périmètre : actions dont l\'échéance est au plus tard ' + (st.end ? 'au ' + fmtDate(st.end) : '— toutes') + '. Niveau High / Medium / Low hérité du finding.' + (st.noDue ? ' ' + st.noDue + ' action(s) sans échéance exploitable, exclue(s).' : '') + '</p></div>';
+    '<p class="muted sm">Périmètre : actions dont l\'échéance est au plus tard ' + (st.end ? 'au ' + fmtDate(st.end) : '— toutes') + '. Niveau Severe / Significant / Moderate / Low hérité du finding.' + (st.noDue ? ' ' + st.noDue + ' action(s) sans échéance exploitable, exclue(s).' : '') + '</p></div>';
   var late = S.actions.filter(function (x) { return actionLate(x); }).sort(function (a, b) { return actionDue(a).localeCompare(actionDue(b)); });
   h += '<div class="card"><div class="ch"><h2>Actions en retard <span class="muted sm">' + late.length + '</span></h2>' +
     (late.length && canEdit() ? '<button type="button" class="bp" data-act="rm-late">✉ Relancer les owners</button>' : '') + '</div>' + actionMiniTable(late) + '</div>';
@@ -360,7 +361,7 @@ function vReportOnePager(r) {
   return h + onePagerHTML(a, r);
 }
 function onePagerHTML(a, r) {
-  var d = Store.getAudit(a.id), cy = +today().slice(0, 4), rank = { high: 0, medium: 1, low: 2 };
+  var d = Store.getAudit(a.id), cy = +today().slice(0, 4), rank = { severe: 0, significant: 1, moderate: 2, low: 3 };
   var fs = d.findings.slice().sort(function (x, y) { return (rank[x.level] === undefined ? 3 : rank[x.level]) - (rank[y.level] === undefined ? 3 : rank[y.level]) || (x.code || '').localeCompare(y.code || '', undefined, { numeric: true }); });
   var hidden = r.opHideLow ? fs.filter(function (f) { return f.level === 'low'; }).length : 0;
   if (r.opHideLow) fs = fs.filter(function (f) { return f.level !== 'low'; });

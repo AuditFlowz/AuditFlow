@@ -450,7 +450,7 @@ function reportBlock(a, d) {
 }
 function findingForm(a, d, f) {
   var isNew = !f || !d.findings.some(function (x) { return x.id === f.id; });
-  f = f || { id: uid('f'), code: 'F' + (d.findings.length + 1), title: '', desc: '', type: 'operating', level: 'medium', controlIds: [] };
+  f = f || { id: uid('f'), code: 'F' + (d.findings.length + 1), title: '', desc: '', type: 'operating', level: 'moderate', controlIds: [] };
   var body = '<form id="fm" class="fm"><div class="pair"><label>Finding #<input name="code" value="' + esc(f.code) + '" required></label>' +
     '<label>Niveau<select name="level">' + opts(AF2.LEVELS.map(function (x) { return { v: x.k, l: x.l }; }), f.level) + '</select></label></div>' +
     '<label>Type<select name="type">' + opts(AF2.FTYPES.map(function (x) { return { v: x.k, l: x.l }; }), f.type) + '</select></label>' +
@@ -1135,7 +1135,7 @@ document.addEventListener('click', function (e) {
     'f-from': function () {
       var c = d.controls.find(function (x) { return x.id === t.dataset.c; });
       findingForm(a, d, { id: uid('f'), code: 'F' + (d.findings.length + 1), title: c.existing ? 'Contrôle non effectif : ' + c.desc : 'Contrôle absent : ' + c.desc,
-        desc: '', type: c.existing ? 'operating' : 'design', level: 'medium', controlIds: [c.id] });
+        desc: '', type: c.existing ? 'operating' : 'design', level: 'moderate', controlIds: [c.id] });
     },
     'ac-new': function () { actionForm(null, t.dataset.audit); },
     'ac-edit': function () { actionForm(clone(S.actions.find(function (x) { return x.id === id; }))); },
