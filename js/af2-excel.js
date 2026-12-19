@@ -6,7 +6,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 var XL_CTRL_HEAD = ['Processus', 'Sous-processus', 'Risk #', 'Risk description', 'Control #', 'Existant (Oui/Non)',
-  'Control description', 'Owner', 'Type', 'Fréquence'];
+  'Control description', 'Owner', 'Type', 'Fréquence', 'Key (Oui/Non)'];
 var XL_TEST_HEAD = ['Test #', 'Description du test', 'Contrôles couverts (Control # séparés par ;)', 'Résultat (Pass/Fail)'];
 var XL_FIND_HEAD = ['Finding #', 'Intitulé', 'Constat', 'Type (Design/Operating)', 'Niveau (Severe/Significant/Moderate/Low)', 'Contrôles concernés (Control # séparés par ;)'];
 var XL_ACT_HEAD = ['Finding #', 'Action', 'Owner', 'E-mail owner', 'Échéance (YYYYQQ)', 'Statut (Ouverte/Clôturée)', 'Date de clôture', 'Commentaire', 'Échéance initiale', 'Motif du dernier décalage'];
@@ -26,7 +26,7 @@ function xlTemplate(a, d) {
   if (!xlReady()) return;
   var ctrlRows = [XL_CTRL_HEAD].concat(d.controls.map(function (c) {
     var r = riskById(c.riskId);
-    return [procName(c.processId), c.subProcess, r ? (r.ref || r.title) : '', c.riskDesc, c.code, c.existing ? 'Oui' : 'Non', c.desc, c.owner, c.ctype, c.freq];
+    return [procName(c.processId), c.subProcess, r ? (r.ref || r.title) : '', c.riskDesc, c.code, c.existing ? 'Oui' : 'Non', c.desc, c.owner, c.ctype, c.freq, c.key === false ? 'Non' : 'Oui'];
   }));
   var codeOf = {}; d.controls.forEach(function (c) { codeOf[c.id] = c.code; });
   var testRows = [XL_TEST_HEAD].concat(d.tests.map(function (t) {
@@ -53,6 +53,7 @@ function xlTemplate(a, d) {
     ['Onglet « Contrôles » : une ligne par contrôle identifié en interview.'],
     ['  • Control # et Control description sont obligatoires.'],
     ['  • Processus, Risk #, Type et Fréquence doivent reprendre les valeurs de l\'onglet « Listes ».'],
+    ['  • Key (Oui/Non, facultatif) : Non = contrôle non clé. Vide = Oui (ou valeur déjà saisie conservée).'],
     ['  • Existant = Non → contrôle à mettre en place (design) : il n\'est pas testé et remonte en finding.'],
     ['Onglet « Tests » : une ligne par test. Un test peut couvrir plusieurs contrôles (Control # séparés par ;).'],
     ['  • Résultat : Pass ou Fail (vide = pas encore testé ; une cellule vide à l\'import ne remplace pas un résultat déjà saisi).'],
@@ -128,7 +129,7 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
       risk: xlGet(o, ['risk', 'risk_ref', 'risque', 'risk_urd', 'risque_urd']), riskDesc: xlGet(o, ['risk_description', 'description_du_risque']),
       code: xlGet(o, ['control', 'control_ref', 'controle', 'control_id']), existing: xlGet(o, ['existant', 'existing', 'existing_control'], 'existant'),
       desc: xlGet(o, ['control_description', 'description_du_controle', 'description']), owner: xlGet(o, ['owner', 'control_owner']),
-      type: xlGet(o, ['type', 'control_type']), freq: xlGet(o, ['frequence', 'frequency'])
+      type: xlGet(o, ['type', 'control_type']), freq: xlGet(o, ['frequence', 'frequency']), key: xlGet(o, ['key', 'key_control', 'controle_cle', 'cle'], 'key')
     };
     if (!Object.keys(v).some(function (k) { return v[k]; })) return;
     var errs = [];
@@ -147,6 +148,8 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
     var ex = v.existing.toLowerCase();
     var existing = !ex || /^(oui|o|yes|y|1|true|vrai|x)$/.test(ex);
     if (ex && !existing && !/^(non|n|no|0|false|faux)$/.test(ex)) errs.push('Existant doit valoir Oui ou Non');
+    var kv = String(v.key || '').toLowerCase(), isKey = !kv || /^(oui|o|yes|y|1|true|vrai|x|key|cle)$/.test(kv);
+    if (kv && !isKey && !/^(non|n|no|0|false|faux|non[ _-]?key|non[ _-]?cle)$/.test(kv)) errs.push('Key doit valoir Oui ou Non');
     var ctype = v.type ? (XL_TYPE[slug(v.type)] || '') : '', freq = v.freq ? (XL_FREQ[slug(v.freq)] || '') : '';
     if (errs.length) { res.errors.push(line + ' : ' + errs.join(', ')); return; }
     if (v.type && !ctype) res.warnings.push(line + ' : type « ' + v.type + ' » non reconnu (laissé vide)');
@@ -155,6 +158,7 @@ function xlPrepare(a, d, ctrlRows, testRows, findRows, actRows) {
     var id = codeToId[key];
     if (id) res.updC++; else { id = uid('c'); codeToId[key] = id; res.newC++; }
     res.ctrls.push({ id: id, data: { processId: p.id, subProcess: v.sub, riskId: r ? r.id : '', riskDesc: v.riskDesc, code: v.code, existing: existing, desc: v.desc, owner: v.owner, ctype: ctype, freq: freq } });
+    if (kv) res.ctrls[res.ctrls.length - 1].data.key = isKey;
   });
   var testId = {}; d.tests.forEach(function (t) { if (t.code) testId[t.code.trim().toLowerCase()] = t.id; });
   var seenT = {};

@@ -479,3 +479,14 @@ tr.oos td{opacity:.6}tr.oos td:last-child,tr.oos td:nth-last-child(2){opacity:1}
 .bu-leg i.bs-na{background:#F8FAFC;border:1px dashed #CBD5E1}
 tr.oos td{opacity:.6}tr.oos td:last-child,tr.oos td:nth-last-child(2){opacity:1}
 .alert.ok{background:#EFF6FF;border-color:#BFDBFE;color:#1E3A8A}
+
+/* V2.21 : listes de controles pleine largeur, matrice sans debordement */
+.chk-dom{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.chk label>span{flex:1;min-width:0}.dgp{min-width:0}
+.tb.rm{table-layout:fixed;width:100%;min-width:760px}.tb.rm td{overflow-wrap:anywhere}
+.msp .msy{display:flex;align-items:center;gap:8px;margin-top:6px}
+.tvbar{margin:0 0 12px}.tvrow{padding:2px 0}.tvrow b{font-weight:700}
+.opf{display:flex;flex-direction:column;gap:10px;width:100%;max-height:300px;overflow:auto}
+.opf-r{display:grid;grid-template-columns:90px 1fr;gap:6px 10px;align-items:start}.opf-r textarea{grid-column:2}
+.opf-a{grid-template-columns:34px 1fr}
+.op1-note{font-size:11px;color:#475569;flex-basis:100%}

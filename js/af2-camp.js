@@ -113,7 +113,7 @@ function fcEntryForm(c, x) {
   var e = fcEntry(x, c.id) || { s: '', cm: '' }, old = normDue(x.due);
   var body = '<form id="fm" class="fm"><div class="full"><b>' + esc(x.title) + '</b><div class="muted sm">Owner : ' + esc(x.owner) + ' \u00b7 \u00e9ch\u00e9ance actuelle ' + esc(dueLabel(x.due)) + ' \u00b7 auditeur : ' + esc(userName(fcAuditor(c, x))) + '</div></div>' +
     '<label>R\u00e9sultat du suivi<select name="s">' + opts([{ v: 'closed', l: 'Cl\u00f4tur\u00e9e' }, { v: 'shifted', l: 'D\u00e9cal\u00e9e (nouvelle \u00e9ch\u00e9ance)' }, { v: 'open', l: 'En cours, \u00e9ch\u00e9ance inchang\u00e9e' }], e.s, '\u2014 Choisir \u2014') + '</select></label>' +
-    '<label id="fc-f1">Date de cl\u00f4ture<input name="cdate" type="date" value="' + esc(x.closedAt || today()) + '"></label>' +
+    '<label id="fc-f1">Trimestre de cl\u00f4ture (YYYYQQ)<input name="cdate" value="' + esc(qOf(x.closedAt || today())) + '" placeholder="ex. 2026Q4"></label>' +
     '<label id="fc-f2">Nouvelle \u00e9ch\u00e9ance (YYYYQQ)<input name="ndue" value="' + (e.s === 'shifted' ? esc(normDue(x.due)) : '') + '" placeholder="ex. 2027Q2"></label>' +
     '<label class="full">Commentaire management<textarea name="cm" rows="3" placeholder="Explication du statut ou du d\u00e9calage">' + esc(e.cm || '') + '</textarea></label>' +
     '<div class="full">' + fcHistoryHTML(x) + '</div></form>';
@@ -126,7 +126,9 @@ function fcEntryForm(c, x) {
       if (nd === old && !(fcEntry(x, c.id) || {}).s) { toast('La nouvelle \u00e9ch\u00e9ance doit diff\u00e9rer de l\'actuelle'); return false; }
       if (!cm) { toast('Le commentaire management est obligatoire pour un d\u00e9calage'); return false; }
     }
-    fcApply(c, x, s, fd.get('cdate'), nd, cm, fcAuditor(c, x));
+    var cq = normDue(fd.get('cdate') || ''), cdt = dueDate(cq);
+    if (s === 'closed' && (!cdt || /^\d{4}-\d{2}-\d{2}$/.test(cq))) { toast('Trimestre de cl\u00f4ture invalide (format YYYYQQ, ex. 2026Q4)'); return false; }
+    fcApply(c, x, s, cdt, nd, cm, fcAuditor(c, x));
     await Store.save('actions', x); toast('Suivi enregistr\u00e9'); render();
   });
   var sync = function () { var s = $('fm').s.value; $('fc-f1').style.display = s === 'closed' ? '' : 'none'; $('fc-f2').style.display = s === 'shifted' ? '' : 'none'; };
@@ -134,7 +136,7 @@ function fcEntryForm(c, x) {
 }
 
 // \u2500\u2500 Export / import Excel de la campagne
-var FC_HEAD = ['ID action', 'Audit', 'Finding', 'Action', 'Niveau', 'Owner', 'E-mail owner', 'Auditeur en charge', '\u00c9ch\u00e9ance initiale', '\u00c9ch\u00e9ance actuelle', 'Suivi pr\u00e9c\u00e9dent', 'Statut du suivi (Cl\u00f4tur\u00e9e / D\u00e9cal\u00e9e / En cours)', 'Date de cl\u00f4ture', 'Nouvelle \u00e9ch\u00e9ance (YYYYQQ)', 'Commentaire management'];
+var FC_HEAD = ['ID action', 'Audit', 'Finding', 'Action', 'Niveau', 'Owner', 'E-mail owner', 'Auditeur en charge', '\u00c9ch\u00e9ance initiale', '\u00c9ch\u00e9ance actuelle', 'Suivi pr\u00e9c\u00e9dent', 'Statut du suivi (Cl\u00f4tur\u00e9e / D\u00e9cal\u00e9e / En cours)', 'Trimestre de cl\u00f4ture (YYYYQQ)', 'Nouvelle \u00e9ch\u00e9ance (YYYYQQ)', 'Commentaire management'];
 function fcExport() {
   if (!xlReady()) return;
   var c = fcCamp(FC_UI.id); if (!c) return;
@@ -143,10 +145,10 @@ function fcExport() {
   var data = [FC_HEAD].concat(rows.map(function (x) {
     var a = auditById(x.auditId), f = a ? findFinding(x.auditId, x.findingId) : null, e = fcEntry(x, c.id), prev = fcPrevEntry(x, c);
     return [x.id, a ? a.title : 'Legacy', f ? f.code + ' ' + f.title : '', x.title, actionLevel(x) ? levelLabel(actionLevel(x)) : '', x.owner, x.ownerEmail, userName(fcAuditor(c, x)), dueLabel(actionInitial(x)), normDue(x.due),
-      prev ? (fcCamp(prev.c) ? fcCamp(prev.c).name : '') + ' : ' + (prev.cm || (FC_ST[prev.s] || [''])[0]) : '', e ? ({ closed: 'Cl\u00f4tur\u00e9e', shifted: 'D\u00e9cal\u00e9e', open: 'En cours' })[e.s] : '', e && e.s === 'closed' ? x.closedAt : '', e && e.s === 'shifted' ? normDue(x.due) : '', e ? e.cm : ''];
+      prev ? (fcCamp(prev.c) ? fcCamp(prev.c).name : '') + ' : ' + (prev.cm || (FC_ST[prev.s] || [''])[0]) : '', e ? ({ closed: 'Cl\u00f4tur\u00e9e', shifted: 'D\u00e9cal\u00e9e', open: 'En cours' })[e.s] : '', e && e.s === 'closed' ? qOf(x.closedAt) : '', e && e.s === 'shifted' ? normDue(x.due) : '', e ? e.cm : ''];
   }));
   var ws = XLSX.utils.aoa_to_sheet(data); ws['!cols'] = [{ wch: 12 }, { wch: 22 }, { wch: 28 }, { wch: 50 }, { wch: 12 }, { wch: 18 }, { wch: 26 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 40 }, { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 50 }];
-  var help = XLSX.utils.aoa_to_sheet([['Mode d\'emploi'], ['\u2022 Ne pas modifier la colonne \u00ab ID action \u00bb : elle sert \u00e0 retrouver l\'action \u00e0 l\'import.'], ['\u2022 Remplir : Statut du suivi (Cl\u00f4tur\u00e9e, D\u00e9cal\u00e9e ou En cours), Date de cl\u00f4ture (si cl\u00f4tur\u00e9e, sinon aujourd\'hui), Nouvelle \u00e9ch\u00e9ance au format 2027Q2 (obligatoire si d\u00e9cal\u00e9e), Commentaire management (obligatoire si d\u00e9cal\u00e9e).'], ['\u2022 Les lignes dont le statut est vide sont ignor\u00e9es.']]);
+  var help = XLSX.utils.aoa_to_sheet([['Mode d\'emploi'], ['\u2022 Ne pas modifier la colonne \u00ab ID action \u00bb : elle sert \u00e0 retrouver l\'action \u00e0 l\'import.'], ['\u2022 Remplir : Statut du suivi (Cl\u00f4tur\u00e9e, D\u00e9cal\u00e9e ou En cours), Trimestre de cl\u00f4ture au format 2026Q4 (si cl\u00f4tur\u00e9e), Nouvelle \u00e9ch\u00e9ance au format 2027Q2 (obligatoire si d\u00e9cal\u00e9e), Commentaire management (obligatoire si d\u00e9cal\u00e9e).'], ['\u2022 Les lignes dont le statut est vide sont ignor\u00e9es.']]);
   var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Suivi'); XLSX.utils.book_append_sheet(wb, help, 'Aide');
   XLSX.writeFile(wb, c.name.replace(/[^A-Za-z0-9_-]+/g, '_') + '_' + today() + '.xlsx');
 }
@@ -165,9 +167,10 @@ async function fcImport(file) {
     if (!sv) { skipped++; continue; }
     var sk = slug(sv), s = /^(cloturee?|closed|clos|done|fait|realisee?)$/.test(sk) ? 'closed' : /^(decalee?|shifted|reportee?|postponed)$/.test(sk) ? 'shifted' : /^(en_cours|open|ouverte?|inchangee?)$/.test(sk) ? 'open' : '';
     if (!s) { errs.push(line + ' : statut \u00ab ' + sv + ' \u00bb non reconnu'); continue; }
-    var cm = xlGet(o, ['commentaire_management'], 'commentaire'), cd = xlGet(o, [], 'date_de_cloture'), nd = normDue(xlGet(o, [], 'nouvelle_echeance'));
+    var cm = xlGet(o, ['commentaire_management'], 'commentaire'), cd = xlGet(o, [], 'trimestre_de_cloture') || xlGet(o, [], 'date_de_cloture'), nd = normDue(xlGet(o, [], 'nouvelle_echeance'));
     var m1 = String(cd).match(/^(\d{4})-(\d{2})-(\d{2})/), m2 = String(cd).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    var cdate = m1 ? m1[0] : m2 ? m2[3] + '-' + ('0' + m2[2]).slice(-2) + '-' + ('0' + m2[1]).slice(-2) : '';
+    var cdate = m1 ? m1[0] : m2 ? m2[3] + '-' + ('0' + m2[2]).slice(-2) + '-' + ('0' + m2[1]).slice(-2) : (/^\d{4}-?Q[1-4]$|^Q[1-4]-?\d{4}$/i.test(String(cd).trim()) ? dueDate(normDue(cd)) : '');
+    if (s === 'closed' && !cdate) { errs.push(line + ' : trimestre de cl\u00f4ture manquant ou invalide (format YYYYQQ)'); continue; }
     if (s === 'shifted') {
       if (!dueDate(nd)) { errs.push(line + ' : nouvelle \u00e9ch\u00e9ance manquante ou invalide pour une action d\u00e9cal\u00e9e'); continue; }
       if (!cm) { errs.push(line + ' : commentaire management obligatoire pour un d\u00e9calage'); continue; }

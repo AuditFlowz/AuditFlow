@@ -20,7 +20,7 @@ function rpInit() {
   if (UI.rp) return UI.rp;
   var y = new Date().getFullYear();
   UI.rp = { tab: 'env', lang: 'en', years: [], bu: false, wip: false, riskId: '', processId: '',
-    dates: [(y - 1) + '-12-31', today()], aq: (function () { var t = today(); return t.slice(0, 4) + '-Q' + (Math.floor((+t.slice(5, 7) - 1) / 3) + 1); })(),
+    qFrom: (function () { var t = today(), q = Math.floor((+t.slice(5, 7) - 1) / 3), yy = +t.slice(0, 4) - (q < 3 ? 1 : 0), qq = ((q + 1) % 4) + 1; return yy + 'Q' + qq; })(), qTo: qOf(today()), aq: (function () { var t = today(); return t.slice(0, 4) + '-Q' + (Math.floor((+t.slice(5, 7) - 1) / 3) + 1); })(),
     legacy: true, ayears: [] };
   return UI.rp;
 }
@@ -158,14 +158,13 @@ function svgToPng(id, name) {
 // ═══════════════════════════════════════════════════════════════════
 function vReport() {
   var r = rpInit();
-  var tabs = [['env', 'Environnement de contrôle'], ['actions', 'Plans d\'action'], ['followup', 'Suivi des actions'], ['coverage', 'Couverture du plan'], ['onepager', 'One-pager audit']];
+  var tabs = [['env', 'Environnement de contrôle'], ['actions', 'Plans d\'action'], ['followup', 'Suivi des actions'], ['onepager', 'One-pager audit']];
   var h = pageHead('Reporting comité', 'Visuels prêts pour le comité d\'audit (export PNG pour PowerPoint)',
     '<div class="segs" role="group" aria-label="Langue des visuels"><button type="button" class="seg' + (r.lang === 'en' ? ' sel' : '') + '" data-rplang="en">EN</button><button type="button" class="seg' + (r.lang === 'fr' ? ' sel' : '') + '" data-rplang="fr">FR</button></div>');
   h += '<div class="tabs">' + tabs.map(function (t) { return '<button type="button" class="tab' + (r.tab === t[0] ? ' sel' : '') + '" data-rptab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (r.tab === 'env') h += vReportEnv(r);
   if (r.tab === 'actions') h += vReportActions(r);
   if (r.tab === 'followup') h += vReportFollow(r);
-  if (r.tab === 'coverage') h += vReportCoverage();
   if (r.tab === 'onepager') h += vReportOnePager(r);
   return h;
 }
@@ -174,10 +173,22 @@ function yearChecks(key, sel) {
     return '<label class="chip-ck"><input type="checkbox" data-rpyear="' + key + '" value="' + y + '"' + (sel.indexOf(y) >= 0 ? ' checked' : '') + '>' + y + '</label>';
   }).join('');
 }
+function rpQuarters() {
+  var cy = +today().slice(0, 4), out = [];
+  for (var y = cy - 3; y <= cy + 1; y++) for (var q = 1; q <= 4; q++) out.push({ v: y + 'Q' + q, l: 'Q' + q + ' ' + y });
+  return out;
+}
+function quarterRange(a, b) {
+  var ys = +a.slice(0, 4), qs = +a.slice(5), ye = +b.slice(0, 4), qe = +b.slice(5), out = [];
+  if (ys * 4 + qs > ye * 4 + qe) { var s = a; a = b; b = s; ys = +a.slice(0, 4); qs = +a.slice(5); ye = +b.slice(0, 4); qe = +b.slice(5); }
+  for (var y = ys, q = qs; (y * 4 + q) <= (ye * 4 + qe) && out.length < 8; q++) { if (q > 4) { q = 1; y++; } out.push(y + 'Q' + q); }
+  return out;
+}
 function vReportEnv(r) {
   var pop = reportPopulation(rpOpts());
+  var qs = quarterRange(r.qFrom, r.qTo), dLast = dueDate(qs[qs.length - 1]) || today();
   var bars = [{ label: RT[r.lang].mi, n: distribution(pop, null) }];
-  r.dates.forEach(function (d) { if (d) bars.push({ label: RT[r.lang].mf + ' ' + shortDate(d), n: distribution(pop, d) }); });
+  qs.forEach(function (q) { bars.push({ label: q.slice(4) + ' ' + q.slice(2, 4), n: distribution(pop, dueDate(q) > today() ? today() : dueDate(q)) }); });
   var notEval = bars[0].n.todo, audits = {};
   pop.forEach(function (x) { audits[x.audit.id] = 1; });
   var h = '<div class="card flt rpf">' +
@@ -186,21 +197,19 @@ function vReportEnv(r) {
     '<label class="inl"><input type="checkbox" data-rpck="wip"' + (r.wip ? ' checked' : '') + '> Inclure les audits non clôturés</label>' +
     '<label>Risque URD<select data-rpsel="riskId">' + opts(sortedRisks().map(function (x) { return { v: x.id, l: (x.ref ? x.ref + ' – ' : '') + x.title }; }), r.riskId, 'Tous') + '</select></label>' +
     '<label>Process<select data-rpsel="processId">' + opts(activeProcs().map(function (p) { return { v: p.id, l: p.name }; }), r.processId, 'Tous') + '</select></label>' +
-    '<div class="fgrp"><span class="flab">Dates Mf</span><div class="ck-row">' + r.dates.map(function (d, i) {
-      return '<span class="dt-in"><input type="date" data-rpdate="' + i + '" value="' + esc(d) + '" aria-label="Date Mf ' + (i + 1) + '">' + (r.dates.length > 1 ? '<button type="button" class="ic dg" data-act="rp-deldate" data-i="' + i + '" title="Retirer">✕</button>' : '') + '</span>';
-    }).join('') + (r.dates.length < 4 ? '<button type="button" class="bs sm" data-act="rp-adddate">+ Date</button>' : '') + '</div></div></div>';
+    '<label>Mf du trimestre<select data-rpsel="qFrom">' + opts(rpQuarters(), r.qFrom) + '</select></label><label>au trimestre<select data-rpsel="qTo">' + opts(rpQuarters(), r.qTo) + '</select></label></div>';
   h += '<div class="rgrid"><div class="card"><div class="ch"><h2>Évolution de la maîtrise</h2><button type="button" class="bs sm" data-act="rp-png" data-id="rp-env" data-name="Controls_Environment">⤓ PNG</button></div>' +
     '<div id="rp-env" class="svgbox">' + envChartSVG(bars, r.lang) + '</div>' + envLegend(r.lang) +
     '<p class="muted sm">' + Object.keys(audits).length + ' audit(s) · ' + bars[0].n.total + ' contrôle(s) évalué(s)' + (notEval ? ' · ' + notEval + ' contrôle(s) non encore testé(s), exclus' : '') +
-    '. Mi = maîtrise à la clôture de chaque audit. Mf = maîtrise à la date indiquée : un contrôle à renforcer ou à mettre en place passe au vert lorsque 100 % de ses actions sont clôturées.</p></div>';
+    '. Mi = maîtrise à la clôture de chaque audit. Mf = maîtrise à la fin de chaque trimestre (la date du jour pour le trimestre en cours) : un contrôle à renforcer ou à mettre en place passe au vert lorsque 100 % de ses actions sont clôturées.</p></div>';
   // Lecture : variation Mi → dernière Mf
   var last = bars[bars.length - 1].n, mi = bars[0].n;
   h += '<div class="card rread"><h2>Lecture</h2>' +
     rrow('green', 'En place / remédiés', mi.green, last.green, mi.total) + rrow('orange', 'À renforcer', mi.orange, last.orange, mi.total) + rrow('red', 'À mettre en place', mi.red, last.red, mi.total) +
     '<div class="rsum">Contrôles maîtrisés : <b>' + pct(mi.green, mi.total) + ' %</b> → <b>' + pct(last.green, last.total) + ' %</b></div></div></div>';
   // Brut → net par risque
-  h += '<div class="card"><div class="ch"><h2>Risques URD : brut → maîtrise → net</h2><span class="muted sm">Mf au ' + fmtDate(r.dates[r.dates.length - 1] || today()) + '</span></div><table class="tb"><thead><tr><th>Réf.</th><th>Risque</th><th>Brut</th><th style="width:20%">Maîtrise initiale (Mi)</th><th style="width:20%">Maîtrise à date (Mf)</th><th class="r">Actions ouvertes</th><th>Net (URD)</th></tr></thead><tbody>';
-  var o = rpOpts(), dLast = r.dates[r.dates.length - 1] || today();
+  h += '<div class="card"><div class="ch"><h2>Risques URD : brut → maîtrise → net</h2><span class="muted sm">Mf fin ' + qs[qs.length - 1] + '</span></div><table class="tb"><thead><tr><th>Réf.</th><th>Risque</th><th>Brut</th><th style="width:20%">Maîtrise initiale (Mi)</th><th style="width:20%">Maîtrise à date (Mf)</th><th class="r">Actions ouvertes</th><th>Net (URD)</th></tr></thead><tbody>';
+  var o = rpOpts();
   sortedRisks().forEach(function (rk) {
     var p = reportPopulation(Object.assign({}, o, { riskId: rk.id, processId: '' }));
     var nOpen = 0; p.forEach(function (x) { nOpen += controlState(x.audit.id, x.control).open; });
@@ -241,42 +250,6 @@ function actionMiniTable(list) {
       '<td class="sm nowrap">' + esc(dueLabel(x.due)) + '</td><td class="sm">' + (x.reminders && x.reminders.length ? fmtDate(x.reminders[x.reminders.length - 1]) + ' (' + x.reminders.length + ')' : '—') + '</td></tr>';
   }).join('') + '</tbody></table>';
 }
-function vReportCoverage() {
-  var ys = years().filter(function (y) { return S.plan.some(function (a) { return String(a.year) === y && a.type === 'Process'; }); }).sort();
-  var pa = S.plan.filter(function (a) { return a.type === 'Process'; });
-  var rCov = sortedRisks().filter(function (r) { return pa.some(function (a) { return risksCoveredByAudit(a).indexOf(r) >= 0; }); }).length;
-  var procs = activeProcs(), pCov = procs.filter(function (p) { return pa.some(function (a) { return a.processIds.indexOf(p.id) >= 0; }); }).length;
-  var all = reportPopulation({ types: ['Process'], closedOnly: false }), dist = distribution(all, today());
-  var h = '<div class="kpis">' + kpi(rCov + '<em>/' + S.risks.length + '</em>', 'Risques URD couverts') + kpi(pCov + '<em>/' + procs.length + '</em>', 'Process audités') +
-    kpi(dist.green, 'Contrôles en place', 'done') + kpi(dist.orange, 'À renforcer', 'orange') + kpi(dist.red, 'À mettre en place', 'red') + '</div>';
-  h += '<div class="card"><div class="ch"><h2>Couverture des risques URD par le plan d\'audit</h2></div><div class="tscroll"><table class="tb cov"><thead><tr><th>Réf.</th><th>Risque</th>' +
-    ys.map(function (y) { return '<th>' + y + '</th>'; }).join('') + '<th>Contrôles (à date)</th></tr></thead><tbody>';
-  sortedRisks().forEach(function (r) {
-    var p = reportPopulation({ types: ['Process'], closedOnly: false, riskId: r.id });
-    h += '<tr><td><span class="ref">' + esc(r.ref || '—') + '</span></td><td class="tt">' + esc(r.title) + '</td>' + ys.map(function (y) {
-      var au = pa.filter(function (a) { return String(a.year) === y && risksCoveredByAudit(a).indexOf(r) >= 0; });
-      return '<td>' + (au.length ? au.map(function (a) { return '<span class="cov-c" title="' + esc(a.title) + '">' + esc(a.title.replace(/\s*\d{4}$/, '')) + (a.period ? ' · ' + a.period : '') + '</span>'; }).join('') : '<span class="cov-0">—</span>') + '</td>';
-    }).join('') + '<td>' + (p.length ? miniBar(distribution(p, today())) : '<span class="nc">Non couvert</span>') + '</td></tr>';
-  });
-  h += '</tbody></table></div></div>';
-  h += '<div class="card"><div class="ch"><h2>Couverture des process (Audit Universe)</h2></div><div class="tscroll"><table class="tb cov"><thead><tr><th>Process</th>' +
-    ys.map(function (y) { return '<th>' + y + '</th>'; }).join('') + '<th>Contrôles (à date)</th></tr></thead><tbody>';
-  procsByDomain(procs).forEach(function (g) {
-    h += '<tr class="grp"><td colspan="' + (ys.length + 2) + '">' + esc(g.domain) + '</td></tr>';
-    g.procs.forEach(function (p) {
-      var cp = reportPopulation({ types: ['Process'], closedOnly: false, processId: p.id });
-      h += '<tr><td class="tt">' + esc(p.name) + '</td>' + ys.map(function (y) {
-        var au = pa.filter(function (a) { return String(a.year) === y && a.processIds.indexOf(p.id) >= 0; });
-        return '<td>' + (au.length ? au.map(function (a) { var o = opinionOf(a.opinion); return '<span class="cov-c' + (o ? ' ' + o.c : '') + '" title="' + esc(a.title + (o ? ' — ' + o.l : '')) + '">' + esc(a.period || '✓') + '</span>'; }).join('') : '<span class="cov-0">—</span>') + '</td>';
-      }).join('') + '<td>' + (cp.length ? miniBar(distribution(cp, today())) : '') + '</td></tr>';
-    });
-  });
-  return h + '</tbody></table></div></div>';
-}
-
-// ═══════════════════════════════════════════════════════════════════
-//  RELANCES DES OWNERS
-// ═══════════════════════════════════════════════════════════════════
 var RM_TXT = {
   fr: { subject: 'Audit interne – suivi de vos plans d\'action', hello: 'Bonjour', intro: 'Dans le cadre du suivi des plans d\'action issus de nos audits, pourriez-vous nous indiquer l\'état d\'avancement des actions ci-dessous dont vous êtes responsable ? Pour les actions réalisées, merci de nous transmettre les éléments justificatifs.',
     thanks: 'Merci par avance.', team: 'Audit interne', cols: ['Audit', 'Finding', 'Action', 'Échéance', 'Statut'], late: 'En retard', open: 'En cours', legacy: '—' },
@@ -357,34 +330,67 @@ function vReportOnePager(r) {
   var h = '<div class="card flt rpf"><label>Audit<select data-rpsel="opAudit">' + audits.map(function (x) { return '<option value="' + x.id + '"' + (x.id === r.opAudit ? ' selected' : '') + '>' + esc(x.year + ' · ' + x.title) + '</option>'; }).join('') + '</select></label>' +
     '<label class="inl"><input type="checkbox" data-rpck="opHideLow"' + (r.opHideLow ? ' checked' : '') + '> Masquer les findings Low</label>' +
     '<label class="inl"><input type="checkbox" data-rpck="opNoDesc"' + (r.opNoDesc ? ' checked' : '') + '> Sans le détail des findings</label>' +
-    '<span class="grow"></span><button type="button" class="bp" data-act="op-print">🖨 Imprimer / PDF</button></div>';
+    '<span class="grow"></span>' + (canEdit() ? '<button type="button" class="bs" data-act="op-edit">✎ Modifier le contenu</button>' : '') + '<button type="button" class="bp" data-act="op-print">🖨 Imprimer / PDF</button></div>';
   if (!a) return h + '<div class="card"><p class="empty">Aucun audit dans le plan.</p></div>';
   return h + onePagerHTML(a, r);
 }
+function opOv(aid) { return (S.onepagers || []).find(function (x) { return x.audit === aid; }) || { id: 'op_' + aid, audit: aid, title: '', scope: null, opinion: '', note: '', f: {}, a: {} }; }
+function opEditForm(a) {
+  var d = Store.getAudit(a.id), ov = clone(opOv(a.id)), op = opinionOf(a.opinion);
+  var scope0 = a.type === 'Process' ? (a.processIds || []).map(procName) : [scopeOf(a)].filter(Boolean);
+  var acts = S.actions.filter(function (x) { return x.auditId === a.id; });
+  var body = '<form id="fm" class="fm"><label class="full">Titre<input name="title" value="' + esc(ov.title || a.title) + '"></label>' +
+    '<label>Opinion affich\u00e9e<input name="opinion" value="' + esc(ov.opinion || (op ? op.l : '')) + '" placeholder="Opinion pending"></label>' +
+    '<label>Scope (un \u00e9l\u00e9ment par ligne)<textarea name="scope" rows="3">' + esc((ov.scope || scope0).join('\n')) + '</textarea></label>' +
+    '<fieldset class="full"><legend>Key findings (d\u00e9cocher pour masquer)</legend><div class="opf">' + (d.findings.length ? d.findings.map(function (f) {
+      var o = ov.f[f.id] || {};
+      return '<div class="opf-r"><label class="inl"><input type="checkbox" name="fi_' + f.id + '"' + (o.inc === false ? '' : ' checked') + '> <b>' + esc(f.code) + '</b></label><input name="ft_' + f.id + '" value="' + esc(o.title || f.title) + '"><textarea name="fd_' + f.id + '" rows="2" placeholder="Description courte">' + esc(o.desc !== undefined ? o.desc : f.desc || '') + '</textarea></div>';
+    }).join('') : '<span class="muted">Aucun finding.</span>') + '</div></fieldset>' +
+    '<fieldset class="full"><legend>Management response (actions)</legend><div class="opf">' + (acts.length ? acts.map(function (x) {
+      var o = ov.a[x.id] || {};
+      return '<div class="opf-r opf-a"><label class="inl"><input type="checkbox" name="ai_' + x.id + '"' + (o.inc === false ? '' : ' checked') + '></label><input name="at_' + x.id + '" value="' + esc(o.title || x.title) + '"></div>';
+    }).join('') : '<span class="muted">Aucune action.</span>') + '</div></fieldset>' +
+    '<label class="full">Note de bas de page (facultatif)<textarea name="note" rows="2">' + esc(ov.note || '') + '</textarea></label>' +
+    '<p class="muted sm full">Ces modifications n\'affectent que le one-pager : les findings et actions de l\'audit restent inchang\u00e9s.</p></form>';
+  modal('Modifier le one-pager', body, async function () {
+    var fd = new FormData($('fm')), g = function (k) { return String(fd.get(k) || '').trim(); };
+    ov.title = g('title') === a.title ? '' : g('title'); ov.opinion = g('opinion') === (op ? op.l : '') ? '' : g('opinion'); ov.note = g('note');
+    var sc = g('scope').split(/\n/).map(function (x) { return x.trim(); }).filter(Boolean); ov.scope = sc.join('|') === scope0.join('|') ? null : sc;
+    ov.f = {}; d.findings.forEach(function (f) { var o = { inc: fd.get('fi_' + f.id) !== null }, ti = g('ft_' + f.id), de = g('fd_' + f.id); if (ti !== f.title) o.title = ti; if (de !== String(f.desc || '').trim()) o.desc = de; if (!o.inc || o.title || o.desc !== undefined) ov.f[f.id] = o; });
+    ov.a = {}; acts.forEach(function (x) { var o = { inc: fd.get('ai_' + x.id) !== null }, ti = g('at_' + x.id); if (ti !== x.title) o.title = ti; if (!o.inc || o.title) ov.a[x.id] = o; });
+    await Store.save('onepagers', ov); toast('One-pager enregistr\u00e9'); render();
+  }, (S.onepagers || []).some(function (x) { return x.audit === a.id; }) ? async function () {
+    if (!confirm('Revenir au contenu d\'origine de ce one-pager ?')) return false;
+    await Store.remove('onepagers', 'op_' + a.id); render();
+  } : null, 'R\u00e9initialiser');
+}
 function onePagerHTML(a, r) {
+  var ov = opOv(a.id);
   var d = Store.getAudit(a.id), cy = +today().slice(0, 4), rank = { severe: 0, significant: 1, moderate: 2, low: 3 };
   var fs = d.findings.slice().sort(function (x, y) { return (rank[x.level] === undefined ? 3 : rank[x.level]) - (rank[y.level] === undefined ? 3 : rank[y.level]) || (x.code || '').localeCompare(y.code || '', undefined, { numeric: true }); });
   var hidden = r.opHideLow ? fs.filter(function (f) { return f.level === 'low'; }).length : 0;
   if (r.opHideLow) fs = fs.filter(function (f) { return f.level !== 'low'; });
   var acts = S.actions.filter(function (x) { return x.auditId === a.id; });
   var op = opinionOf(a.opinion);
-  var scope = a.type === 'Process' ? (a.processIds || []).map(procName) : [scopeOf(a)].filter(Boolean);
+  var scope = ov.scope || (a.type === 'Process' ? (a.processIds || []).map(procName) : [scopeOf(a)].filter(Boolean));
+  fs = fs.filter(function (f) { return !(ov.f[f.id] && ov.f[f.id].inc === false); });
+  acts = acts.filter(function (x) { return !(ov.a[x.id] && ov.a[x.id].inc === false); });
   var pill = function (x) {
     if (x.status === 'closed') return '<span class="op1-pill done">✓ Done</span>';
     var dd = actionDue(x), lab = x.due ? dueLabel(x.due) : 'No date';
     if (!dd) return '<span class="op1-pill nd">' + lab + '</span>';
     return '<span class="op1-pill ' + (actionLate(x) ? 'late' : +dd.slice(0, 4) <= cy ? 'cur' : 'next') + '">' + lab + (actionLate(x) ? ' ⚠' : '') + '</span>';
   };
-  var h = '<div class="op1" id="op1"><div class="op1-h"><h2>' + esc(a.title) + '</h2><span class="op1-op" style="background:' + (op ? OP_COL[op.k] : '#8E93A8') + '">' + (op ? esc(op.l) : 'Opinion pending') + '</span></div>';
+  var h = '<div class="op1" id="op1"><div class="op1-h"><h2>' + esc(ov.title || a.title) + '</h2><span class="op1-op" style="background:' + (op ? OP_COL[op.k] : '#8E93A8') + '">' + esc(ov.opinion || (op ? op.l : 'Opinion pending')) + '</span></div>';
   if (scope.length) h += '<div class="op1-sc"><b>Scope</b>' + scope.map(function (x) { return '<span class="c">' + esc(x) + '</span>'; }).join('') + '</div>';
   if (!fs.length) h += '<div class="op1-empty">No finding recorded for this audit.</div>';
   else {
     h += '<div class="op1-th"><span>Key findings</span><span>Management response</span><span>Due</span></div>';
     fs.forEach(function (f) {
       var fa = acts.filter(function (x) { return x.findingId === f.id; }), lv = rank[f.level] === undefined ? 'low' : f.level;
-      var desc = (f.desc || '').replace(/\s+/g, ' ').trim(); if (desc.length > 130) desc = desc.slice(0, 127).trim() + '…';
-      h += '<div class="op1-f fl-' + lv + '"><div class="op1-fl"><span class="op1-ic fl-' + lv + '">' + svgIcon(f.type === 'design' ? 'design' : 'operating') + '</span><div class="op1-ft"><b>' + esc(f.title) + '</b>' + (desc && !r.opNoDesc ? '<i>' + esc(desc) + '</i>' : '') + '</div></div>' +
-        '<div class="op1-ar">' + (fa.length ? fa.map(function (x) { return '<div class="op1-a"><span>' + esc(x.title) + '</span>' + pill(x) + '</div>'; }).join('') : '<div class="op1-a none">No management action defined yet</div>') + '</div></div>';
+      var fo = ov.f[f.id] || {}, desc = (fo.desc !== undefined ? fo.desc : f.desc || '').replace(/\s+/g, ' ').trim(); if (desc.length > 130 && fo.desc === undefined) desc = desc.slice(0, 127).trim() + '…';
+      h += '<div class="op1-f fl-' + lv + '"><div class="op1-fl"><span class="op1-ic fl-' + lv + '">' + svgIcon(f.type === 'design' ? 'design' : 'operating') + '</span><div class="op1-ft"><b>' + esc(fo.title || f.title) + '</b>' + (desc && !r.opNoDesc ? '<i>' + esc(desc) + '</i>' : '') + '</div></div>' +
+        '<div class="op1-ar">' + (fa.length ? fa.map(function (x) { return '<div class="op1-a"><span>' + esc((ov.a[x.id] || {}).title || x.title) + '</span>' + pill(x) + '</div>'; }).join('') : '<div class="op1-a none">No management action defined yet</div>') + '</div></div>';
     });
   }
   var shown = fs.length ? acts.filter(function (x) { return fs.some(function (f) { return f.id === x.findingId; }); }) : acts;
@@ -392,6 +398,7 @@ function onePagerHTML(a, r) {
   var maxDue = shown.filter(function (x) { return x.status === 'open' && actionDue(x); }).map(actionDue).sort().pop();
   h += '<div class="op1-ft2"><span><b class="g">' + done + ' of ' + shown.length + '</b> actions implemented</span>' +
     (maxDue ? '<span><b class="n">All</b> due by ' + quarterOf(maxDue) + '</span>' : '') + (late ? '<span style="color:#C0392B"><b>' + late + '</b> overdue</span>' : '') + (hidden ? '<span class="muted sm">' + hidden + ' low finding(s) hidden</span>' : '') +
+    (ov.note ? '<span class="op1-note">' + esc(ov.note) + '</span>' : '') +
     '<div class="op1-lg"><span><i style="background:#2E8B57"></i>Done</span><span><i style="background:#C0392B"></i>Overdue</span><span><i style="background:#3A6EA5"></i>' + cy + '</span><span><i style="background:#8E93A8"></i>Later</span></div></div></div>';
   return h;
 }
