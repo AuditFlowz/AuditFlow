@@ -40,7 +40,7 @@ var PROCESS_REFERENTIAL = [
 ];
 var DOMAIN_ORDER = ['Governance', 'Edition (Factory)', 'Deployment & Support', 'Distribution', 'Support Functions'];
 
-var S = { mode: 'sp', user: null, users: [], risks: [], processes: [], plan: [], actions: [], committees: [], buRepo: [], campaigns: [], auditData: {} };
+var S = { mode: 'sp', user: null, users: [], risks: [], processes: [], plan: [], actions: [], committees: [], buRepo: [], campaigns: [], onepagers: [], auditData: {} };
 
 // ── Utilitaires ────────────────────────────────────────────────────
 function esc(s) {
@@ -55,6 +55,7 @@ function jparse(s, fb) {
 }
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function initials(n) { return (n || '?').split(/[\s.]+/).filter(Boolean).map(function (w) { return w[0]; }).join('').toUpperCase().slice(0, 2); }
+function qOf(d) { var m = String(d || '').match(/^(\d{4})-(\d{2})/); return m ? m[1] + 'Q' + (Math.floor((+m[2] - 1) / 3) + 1) : ''; }
 function today() { return new Date().toISOString().slice(0, 10); }
 function slug(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
 function isEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '').trim()); }
@@ -101,7 +102,7 @@ function emptyAuditData() {
   };
 }
 function normControl(c) {
-  return Object.assign({ id: uid('c'), processId: '', subProcess: '', riskId: '', riskDesc: '', code: '', existing: true, desc: '', owner: '', ctype: '', freq: '', oos: false, oosReason: '' }, c);
+  return Object.assign({ id: uid('c'), processId: '', subProcess: '', riskId: '', riskDesc: '', code: '', existing: true, desc: '', owner: '', ctype: '', freq: '', oos: false, oosReason: '', key: true }, c);
 }
 function normAuditData(d) {
   var e = emptyAuditData();
@@ -195,6 +196,12 @@ var MAP = {
     list: 'AF2_Config',
     to: function (c) { return { Title: 'Comité ' + c.date, value_json: JSON.stringify({ kind: 'committee', date: c.date, label: c.label || '' }) }; },
     from: function (f) { var v = jparse(f.value_json, {}); return (v && v.kind === 'committee' && f.af_id && v.date) ? { id: f.af_id, date: v.date, label: v.label || '' } : null; }
+  },
+  // One-pager par audit : contenu modifié par l'auditeur (titre, scope, findings, actions, note) — stocké dans AF2_Config
+  onepagers: {
+    list: 'AF2_Config',
+    to: function (o) { return { Title: 'One-pager ' + o.audit, value_json: JSON.stringify({ kind: 'onepager', audit: o.audit, title: o.title || '', scope: o.scope, opinion: o.opinion || '', note: o.note || '', f: o.f || {}, a: o.a || {} }) }; },
+    from: function (f) { var v = jparse(f.value_json, {}); return (v && v.kind === 'onepager' && f.af_id && v.audit) ? { id: f.af_id, audit: v.audit, title: v.title || '', scope: Array.isArray(v.scope) ? v.scope : null, opinion: v.opinion || '', note: v.note || '', f: v.f || {}, a: v.a || {} } : null; }
   },
   // Campagnes de suivi des actions (par semestre / trimestre) — stockées dans AF2_Config
   campaigns: {
@@ -352,8 +359,8 @@ var Store = {
     var keys = ['processes', 'risks', 'plan', 'actions'];
     var res = await Promise.all(keys.map(function (k) { return listItems(MAP[k].list).catch(function (e) { console.warn('[AF2] load', k, e.message); Store.err = 'Lecture impossible de ' + MAP[k].list + ' : ' + cleanErr(e); return []; }); }));
     keys.forEach(function (k, i) { S[k] = res[i].map(function (r) { return MAP[k].from(r.fields); }).filter(function (x) { return x.id; }); });
-    S.committees = []; S.buRepo = []; S.campaigns = [];
-    try { var cf = await listItems('AF2_Config'); S.committees = cf.map(function (r) { return MAP.committees.from(r.fields); }).filter(Boolean); S.buRepo = cf.map(function (r) { return MAP.buRepo.from(r.fields); }).filter(Boolean); S.campaigns = cf.map(function (r) { return MAP.campaigns.from(r.fields); }).filter(Boolean); }
+    S.committees = []; S.buRepo = []; S.campaigns = []; S.onepagers = [];
+    try { var cf = await listItems('AF2_Config'); S.committees = cf.map(function (r) { return MAP.committees.from(r.fields); }).filter(Boolean); S.buRepo = cf.map(function (r) { return MAP.buRepo.from(r.fields); }).filter(Boolean); S.campaigns = cf.map(function (r) { return MAP.campaigns.from(r.fields); }).filter(Boolean); S.onepagers = cf.map(function (r) { return MAP.onepagers.from(r.fields); }).filter(Boolean); }
     catch (e) { console.warn('[AF2] config', e.message); }
     var al = S.userAlias || {};
     S.plan.forEach(function (a) { var sn = {}; a.auditors = (a.auditors || []).map(function (x) { return al[x] || x; }).filter(function (x) { return sn[x] ? false : (sn[x] = 1); }); });
@@ -372,6 +379,7 @@ var Store = {
     var raw = jparse(localStorage.getItem(Store.DEMO_KEY), null) || demoSeed();
     Object.assign(S, raw);
     if (!raw.committees) { var cyr = new Date().getFullYear(); S.committees = [{ id: 'cm_d1', date: cyr + '-03-18', label: "Comité d'audit" }, { id: 'cm_d2', date: cyr + '-09-23', label: "Comité d'audit" }]; }
+    if (!S.onepagers) S.onepagers = [];
     if (!raw.buRepo || (S.buRepo[0] && S.buRepo[0].name === undefined)) S.buRepo = buRepoSeed();
     S.actions.forEach(function (x) { x.level = normLevel(x.level); if (!x.dueInitial) x.dueInitial = x.due; if (!x.history) x.history = []; });
     demoShifts();
@@ -380,7 +388,7 @@ var Store = {
     S.user = S.users[0];
   },
   _demoPersist: function () {
-    localStorage.setItem(Store.DEMO_KEY, JSON.stringify({ users: S.users, risks: S.risks, processes: S.processes, plan: S.plan, actions: S.actions, committees: S.committees, buRepo: S.buRepo, campaigns: S.campaigns, auditData: S.auditData }));
+    localStorage.setItem(Store.DEMO_KEY, JSON.stringify({ users: S.users, risks: S.risks, processes: S.processes, plan: S.plan, actions: S.actions, committees: S.committees, buRepo: S.buRepo, campaigns: S.campaigns, onepagers: S.onepagers, auditData: S.auditData }));
   },
   save: async function (kind, obj) {
     var arr = S[kind], i = arr.findIndex(function (x) { return x.id === obj.id; });

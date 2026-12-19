@@ -5,7 +5,7 @@ var UI = {
   view: 'dashboard', auditId: null, step: 0,
   f: { year: String(new Date().getFullYear()), auditor: '' },
   af: { status: 'open', source: '', audit: '', level: '', due: [], q: '' }, afdOpen: false,
-  rm: { latest: true, open: {}, filter: 'all', sel: '', onlyCtrl: true }, mtab: 'table', mm: 'gross', mmSel: '', pc: { sel: [], open: false },
+  rm: { keyOnly: false, latest: true, open: {}, filter: 'all', sel: '', onlyCtrl: true }, mtab: 'table', mm: 'gross', mmSel: '', pc: { sel: [], all: true, open: false },
   rtab: 'chain', sel: {},
   migPrep: null
 };
@@ -339,12 +339,12 @@ function itwTable(a, d) {
     h += '<div class="pgrp"><div class="pgh"><span class="pgn">' + esc(procName(pid)) + '</span><span class="muted sm">' + rows.length + ' contrôle(s)</span>' +
       (ed ? '<button type="button" class="bs sm" data-act="c-add" data-p="' + esc(pid) + '">+ Contrôle</button>' : '') + '</div>';
     if (rows.length) {
-      h += '<div class="tscroll"><table class="tb ed itw' + (bu ? ' itw-bu' : '') + '"><thead><tr><th>' + (bu ? 'Process' : 'Sous-processus') + '</th>' + (bu ? '' : '<th>Risk #</th><th>Risk description</th>') + '<th>Control #</th><th>Existant</th><th>Control description</th>' + (bu ? '<th>P\u00e9rim\u00e8tre</th>' : '<th>Owner</th><th>Type</th><th>Fréquence</th>') + '<th></th></tr></thead><tbody>';
+      h += '<div class="tscroll"><table class="tb ed itw' + (bu ? ' itw-bu' : '') + '"><thead><tr><th>' + (bu ? 'Process' : 'Sous-processus') + '</th>' + (bu ? '' : '<th>Risk #</th><th>Risk description</th>') + '<th>Control #</th>' + (bu ? '' : '<th>Key</th>') + '<th>Existant</th><th>Control description</th>' + (bu ? '<th>P\u00e9rim\u00e8tre</th>' : '<th>Owner</th><th>Type</th><th>Fréquence</th>') + '<th></th></tr></thead><tbody>';
       rows.forEach(function (x) {
         var c = x.c, i = x.i;
         h += '<tr class="' + (c.existing ? '' : 'design') + (c.oos ? ' oos' : '') + '"><td>' + cin(i, 'subProcess', c.subProcess, ed) + '</td>' +
           (bu ? '' : '<td><select data-e="c" data-c="' + i + '" data-k="riskId"' + (ed ? '' : ' disabled') + ' aria-label="Risk #">' + opts(riskOpts, c.riskId, '—') + '</select></td>' +
-          '<td>' + cin(i, 'riskDesc', c.riskDesc, ed, true) + '</td>') + '<td>' + (bu ? buCodeSel(i, c, ed) : cin(i, 'code', c.code, ed)) + '</td>' +
+          '<td>' + cin(i, 'riskDesc', c.riskDesc, ed, true) + '</td>') + '<td>' + (bu ? buCodeSel(i, c, ed) : cin(i, 'code', c.code, ed)) + '</td>' + (bu ? '' : '<td><select data-e="c" data-c="' + i + '" data-k="key"' + (ed ? '' : ' disabled') + ' aria-label="Key">' + opts([{ v: '1', l: 'Key' }, { v: '0', l: 'Non key' }], c.key === false ? '0' : '1') + '</select></td>') +
           '<td><select data-e="c" data-c="' + i + '" data-k="existing" data-rr="1"' + (ed ? '' : ' disabled') + ' aria-label="Existant">' + opts([{ v: '1', l: 'Oui' }, { v: '0', l: 'Non' }], c.existing ? '1' : '0') + '</select>' +
           (c.existing ? '' : '<div class="di-tag">À mettre en place</div>') + '</td>' +
           '<td>' + cin(i, 'desc', c.desc, ed, true) + '</td>' + (bu ? '<td>' + oosCell(i, c, ed) + '</td>' : '<td>' + cin(i, 'owner', c.owner, ed) + '</td>' +
@@ -377,10 +377,31 @@ function ctrlChips(d, ids, auditId) {
     return '<span class="chip chip-' + st.state + '" title="' + esc(c.desc + ' — ' + stateLabel(st)) + '">' + esc(c.code || '?') + '</span>';
   }).join('');
 }
+function tviewBar() {
+  var v = UI.tview === 'ctrl' ? 'ctrl' : 'test';
+  return '<div class="segs tvbar" role="group" aria-label="Vue"><button type="button" class="seg' + (v === 'test' ? ' sel' : '') + '" data-act="tview" data-k="test">Vue par test</button><button type="button" class="seg' + (v === 'ctrl' ? ' sel' : '') + '" data-act="tview" data-k="ctrl">Vue par contr\u00f4le</button></div>';
+}
+function ctrlTestView(a, d, withResult) {
+  var ed = canEdit(), rows = d.controls.slice().sort(function (x, y) { return String(procName(x.processId)).localeCompare(procName(y.processId)) || String(x.code).localeCompare(String(y.code), undefined, { numeric: true }); });
+  var nUn = rows.filter(function (c) { return !c.oos && c.existing && !testsForControl(d, c.id).length; }).length;
+  var h = (nUn ? '<div class="alert">' + nUn + ' contr\u00f4le(s) sans test.</div>' : '<div class="alert ok">Tous les contr\u00f4les du p\u00e9rim\u00e8tre sont couverts par au moins un test.</div>') +
+    '<table class="tb"><thead><tr><th style="width:12%">Contr\u00f4le</th><th>Description</th><th style="width:34%">Test(s)</th><th style="width:90px">Couverture</th></tr></thead><tbody>';
+  if (!rows.length) h += '<tr><td colspan="4" class="empty">Aucun contr\u00f4le. Identifiez-les \u00e0 l\'\u00e9tape Interviews.</td></tr>';
+  var last = null;
+  rows.forEach(function (c) {
+    var ts = testsForControl(d, c.id), pid = c.processId;
+    if (pid !== last) { h += '<tr class="dhr"><td colspan="4"><div class="dh">' + esc(procName(pid)) + '</div></td></tr>'; last = pid; }
+    var cov = c.oos ? '<span class="muted">Hors p\u00e9rim\u00e8tre</span>' : !c.existing ? '<span class="di-tag">\u00c0 mettre en place</span>' : ts.length ? '<span class="cs cs-green">' + ts.length + ' test' + (ts.length > 1 ? 's' : '') + '</span>' : '<span class="cs cs-red">Aucun test</span>';
+    h += '<tr' + (c.oos ? ' class="oos"' : '') + '><td><span class="code">' + esc(c.code || '?') + '</span>' + (c.key === false ? ' <span class="muted sm">non key</span>' : (a.type === 'BU' ? '' : ' <span class="bu-key">Key</span>')) + '</td><td class="sm">' + esc(c.desc) + '</td><td>' +
+      (ts.length ? ts.map(function (t) { return '<div class="tvrow"><b>' + esc(t.code) + '</b> <span class="sm">' + esc(String(t.desc || '').slice(0, 80)) + '</span>' + (withResult ? ' ' + (t.result ? '<span class="cs cs-' + (t.result === 'Pass' ? 'green' : 'orange') + '">' + t.result + '</span>' : '<span class="muted sm">\u00e0 tester</span>') : '') + '</div>'; }).join('') : '<span class="muted">\u2014</span>') + '</td><td>' + cov + '</td></tr>';
+  });
+  return h + '</tbody></table>';
+}
 function wpTable(a, d) {
   var ed = canEdit();
   var untested = d.controls.filter(function (c) { return c.existing && !c.oos && !testsForControl(d, c.id).length; });
-  var h = '<div class="blk"><div class="ch"><h3>Programme de tests</h3>' + (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + xlBar();
+  var h = '<div class="blk"><div class="ch"><h3>Programme de tests</h3>' + (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + tviewBar() + xlBar();
+  if (UI.tview === 'ctrl') return h + ctrlTestView(a, d, false) + '</div>';
   if (!d.controls.length) h += '<div class="alert">Identifiez d\'abord les contrôles à l\'étape Interviews.</div>';
   else if (untested.length) h += '<div class="alert">' + untested.length + ' contrôle(s) existant(s) sans test : ' + untested.map(function (c) { return '<b>' + esc(c.code || '?') + '</b>'; }).join(', ') + '</div>';
   h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Description du test</th><th style="width:30%">Contrôles couverts</th><th style="width:7%"></th></tr></thead><tbody>';
@@ -425,7 +446,8 @@ function testTable(a, d) {
   var pass = d.tests.filter(function (t) { return t.result === 'Pass'; }).length, fail = d.tests.filter(function (t) { return t.result === 'Fail'; }).length;
   var ed = canEdit();
   var h = '<div class="blk"><div class="ch"><h3>Résultats des tests</h3><div class="mini"><span class="m-pass">' + pass + ' Pass</span><span class="m-fail">' + fail + ' Fail</span><span class="m-todo">' + (d.tests.length - pass - fail) + ' à tester</span></div>' +
-    (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + xlBar();
+    (ed ? '<button type="button" class="bp" data-act="t-new">+ Créer un test</button>' : '') + '</div>' + tviewBar() + xlBar();
+  if (UI.tview === 'ctrl') return h + ctrlTestView(a, d, true) + '</div>';
   if (!d.tests.length) return h + '<p class="empty">Aucun test. Cliquez sur « Créer un test » (il faut d\'abord des contrôles existants à l\'étape Interviews).</p></div>';
   h += '<table class="tb"><thead><tr><th style="width:9%">Test #</th><th>Test</th><th style="width:26%">Contrôles couverts</th><th style="width:150px">Résultat</th><th style="width:7%"></th></tr></thead><tbody>';
   d.tests.forEach(function (t) {
@@ -711,14 +733,14 @@ function ctrlDetailTable(cs) {
 function vMatrix() {
   var risks = sortedRisks(), covered = 0, tot = { green: 0, orange: 0, red: 0, todo: 0 }, ed = canEdit();
   var rows = risks.map(function (r) {
-    var cs = controlsForRisk(r, UI.rm.latest); if (cs.length) covered++;
+    var cs = keyFilter(controlsForRisk(r, UI.rm.latest)); if (cs.length) covered++;
     var n = countStates(cs); Object.keys(n).forEach(function (k) { tot[k] += n[k]; });
     return { r: r, cs: cs };
   });
   var h = '';
   h += '<div class="kpis">' + kpi(covered + '<em>/' + risks.length + '</em>', 'Risques couverts') + kpi(tot.green, 'En place / Remédiés', 'done') + kpi(tot.orange, 'À renforcer', 'orange') + kpi(tot.red, 'À mettre en place', 'red') + kpi(tot.todo, 'À tester', 'todo') + '</div>';
   h += '<div class="card"><div class="ch"><h2>Risques URD</h2>' + legend() + '</div>';
-  h += '<table class="tb rm"><thead><tr><th style="width:5%"></th><th style="width:6%">Réf.</th><th>Risque URD</th><th style="width:12%">Brut</th><th style="width:22%">Maîtrise Mi → à date</th><th style="width:9%" class="r">Actions ouvertes</th><th style="width:12%">Net (URD)</th>' + (ed ? '<th style="width:4%"></th>' : '') + '</tr></thead><tbody>';
+  h += '<div class="tbw"><table class="tb rm"><thead><tr><th style="width:44px"></th><th style="width:56px">Réf.</th><th>Risque URD</th><th style="width:110px">Brut</th><th style="width:190px">Maîtrise Mi → à date</th><th style="width:84px" class="r">Actions ouvertes</th><th style="width:110px">Net (URD)</th>' + (ed ? '<th style="width:40px"></th>' : '') + '</tr></thead><tbody>';
   if (!rows.length) h += '<tr><td colspan="8" class="empty">Aucun risque. Ajoutez-en avec « + Nouveau risque ».</td></tr>';
   rows.forEach(function (row) {
     var r = row.r, cs = row.cs, open = UI.rm.open[r.id], nOpen = cs.reduce(function (s, x) { return s + x.st.open; }, 0);
@@ -734,7 +756,7 @@ function vMatrix() {
     if (open) h += '<tr class="det"><td></td><td></td><td colspan="' + (ed ? 6 : 5) + '">' + (r.comment ? '<p class="just"><b>Justification brut → net :</b> ' + esc(r.comment) + '</p>' : '') +
       (cs.length ? ctrlDetailTable(cs) : '<p class="muted sm">Aucun contrôle identifié en audit de process. À considérer pour le plan d\'audit.</p>') + '</td></tr>';
   });
-  return h + '</tbody></table></div>';
+  return h + '</tbody></table></div></div>';
 }
 // ── Cartographie brut / net (Impact × Probabilité, échelles 1 à 4, risques déplaçables)
 function vCarto() {
@@ -744,18 +766,18 @@ function vCarto() {
     return '<span class="bub' + (ed ? ' dr' : '') + (UI.mmSel === r.id ? ' sel' : '') + '" data-bub="' + r.id + '" title="' + esc((r.ref ? r.ref + ' — ' : '') + r.title) + '">' + esc(r.ref || '?') + '</span>';
   };
   var cells = '';
-  for (var i = 4; i >= 1; i--) {
-    cells += '<div class="mya"><b>' + i + '</b><small>' + AF2.IMPACT[i - 1] + '</small></div>';
-    for (var p = 1; p <= 4; p++) {
+  for (var p = 4; p >= 1; p--) {
+    cells += '<div class="mya"><b>' + p + '</b><small>' + AF2.PROB[p - 1] + '</small></div>';
+    for (var i = 1; i <= 4; i++) {
       var here = rs.filter(function (r) { return r[mode].p === p && r[mode].i === i; });
       cells += '<div class="mc mc-' + riskLevel(p * i).k + '" data-p="' + p + '" data-i="' + i + '"><span class="mcs">' + (p * i) + '</span><div class="mcb">' + here.map(bub).join('') + '</div></div>';
     }
   }
-  cells += '<div></div>' + [1, 2, 3, 4].map(function (p) { return '<div class="mxa"><b>' + p + '</b><small>' + AF2.PROB[p - 1] + '</small></div>'; }).join('');
+  cells += '<div></div>' + [1, 2, 3, 4].map(function (i) { return '<div class="mxa"><b>' + i + '</b><small>' + AF2.IMPACT[i - 1] + '</small></div>'; }).join('');
   var unrated = rs.filter(function (r) { return !riskScore(r[mode]); });
   var h = '<div class="card"><div class="ch"><h2>Cartographie des risques — ' + label + '</h2><div class="segs" role="group" aria-label="Brut ou net">' +
     '<button type="button" class="seg' + (mode === 'gross' ? ' sel' : '') + '" data-act="mmode" data-k="gross">Brut</button><button type="button" class="seg' + (mode === 'net' ? ' sel' : '') + '" data-act="mmode" data-k="net">Net</button></div></div>' +
-    '<div class="cmap"><div class="cmy">Impact</div><div class="cgrid">' + cells + '</div><div class="cmx">Probabilité (likelihood)</div></div>' +
+    '<div class="cmap"><div class="cmy">Probabilité (likelihood)</div><div class="cgrid">' + cells + '</div><div class="cmx">Impact</div></div>' +
     '<div class="cleg"><span><i class="lv-l"></i>Faible (1–3)</span><span><i class="lv-m"></i>Modéré (4–7)</span><span><i class="lv-h"></i>Élevé (8–11)</span><span><i class="lv-c"></i>Critique (12–16)</span>' +
     (ed ? '<span class="grow"></span><span class="muted sm">Glissez un risque dans une case pour modifier son niveau ' + label + '.</span>' : '') + '</div>' +
     (unrated.length ? '<div class="tray"><b>Non évalués (' + label + ')</b>' + unrated.map(bub).join('') + '</div>' : '') + '</div>';
@@ -795,35 +817,37 @@ function exportMatrix() {
 // ═══════════════════════════════════════════════════════════════════
 function vMatrixPage() {
   var tab = UI.mtab === 'carto' ? 'carto' : 'table';
-  var right = (tab === 'table' ? '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label><button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>' : '') +
+  var right = (tab === 'table' ? '<label class="inl"><input type="checkbox" data-rm="keyonly"' + (UI.rm.keyOnly ? ' checked' : '') + '> Contr\u00f4les key uniquement</label>' + '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label><button type="button" class="bs" data-act="rm-export">⤓ Export Excel</button>' : '') +
     (canEdit() ? '<button type="button" class="bp" data-act="risk-new">+ Nouveau risque</button>' : '');
   var h = pageHead('Matrice des risques', 'Risques URD : maîtrise par les contrôles et cartographie brut / net', right);
   h += '<div class="tabs"><button type="button" class="tab' + (tab === 'table' ? ' sel' : '') + '" data-act="mtab" data-k="table">Risques &amp; maîtrise</button>' +
     '<button type="button" class="tab' + (tab === 'carto' ? ' sel' : '') + '" data-act="mtab" data-k="carto">Cartographie brut / net</button></div>';
   return h + (tab === 'carto' ? vCarto() : vMatrix());
 }
+function keyFilter(cs) { return UI.rm.keyOnly ? cs.filter(function (x) { return x.control.key !== false; }) : cs; }
 function procMulti() {
-  var sel = UI.pc.sel, procs = activeProcs();
-  var lab = !sel.length ? 'Tous les process' : sel.length <= 2 ? sel.map(procName).join(', ') : sel.length + ' process';
+  var sel = UI.pc.sel, procs = activeProcs(), all = UI.pc.all;
+  var lab = all ? 'Tous les process' : !sel.length ? 'Aucun process' : sel.length <= 2 ? sel.map(procName).join(', ') : sel.length + ' process';
   var h = '<div class="ms"><span class="flab-t">Process</span><button type="button" class="msb" data-act="pc-toggle" aria-expanded="' + UI.pc.open + '"><span>' + esc(lab) + '</span><i>▾</i></button>';
   if (UI.pc.open) {
-    h += '<div class="msp pcp">' + procsByDomain(procs).map(function (g) {
-      var all = g.procs.every(function (p) { return sel.indexOf(p.id) >= 0; });
-      return '<div class="pcd"><label class="mq pcdh"><input type="checkbox" data-pcdom="' + esc(g.domain) + '"' + (all ? ' checked' : '') + '> <b>' + esc(g.domain) + '</b></label>' +
-        g.procs.map(function (p) { return '<label class="mq"><input type="checkbox" data-pcsel="' + p.id + '"' + (sel.indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>'; }).join('') + '</div>';
-    }).join('') + '<div class="msy"><span class="grow"></span><button type="button" class="lnk" data-act="pc-clear">Tout effacer</button></div></div>';
+    h += '<div class="msp pcp"><label class="mq pcdh"><input type="checkbox" data-pcall' + (all ? ' checked' : '') + '> <b>Tous les process</b></label>' + procsByDomain(procs).map(function (g) {
+      var allD = g.procs.every(function (p) { return all || sel.indexOf(p.id) >= 0; });
+      return '<div class="pcd"><label class="mq pcdh"><input type="checkbox" data-pcdom="' + esc(g.domain) + '"' + (allD ? ' checked' : '') + '> <b>' + esc(g.domain) + '</b></label>' +
+        g.procs.map(function (p) { return '<label class="mq"><input type="checkbox" data-pcsel="' + p.id + '"' + (all || sel.indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>'; }).join('') + '</div>';
+    }).join('') + '<div class="msy"><button type="button" class="lnk" data-act="pc-all">Tous</button><span class="grow"></span><button type="button" class="lnk" data-act="pc-clear">Aucun</button></div></div>';
   }
   return h + '</div>';
 }
 function vProcCtrl() {
   var right = '<label class="inl"><input type="checkbox" data-rm="latest"' + (UI.rm.latest ? ' checked' : '') + '> Dernier audit par process</label>' +
     (canEdit() ? '<button type="button" class="bp" data-act="proc-new">+ Nouveau process</button>' : '');
+  right = '<label class="inl"><input type="checkbox" data-rm="keyonly"' + (UI.rm.keyOnly ? ' checked' : '') + '> Contr\u00f4les key uniquement</label>' + right;
   var h = pageHead('Process & contrôles', 'Pour chaque contrôle : maîtrise initiale, maîtrise finale et actions', right);
   h += '<div class="flt card">' + procMulti() + '<label class="inl"><input type="checkbox" data-rm="onlyctrl"' + (UI.rm.onlyCtrl ? ' checked' : '') + '> Process avec contrôles uniquement</label><span class="grow"></span>' + legend() + '</div>';
   var sel = UI.pc.sel, nProc = 0, nCtl = 0, body = '';
   procsByDomain(activeProcs()).forEach(function (g) {
-    var rows = g.procs.filter(function (p) { return !sel.length || sel.indexOf(p.id) >= 0; }).map(function (p) { return { p: p, cs: controlsForProcess(p, UI.rm.latest) }; });
-    if (UI.rm.onlyCtrl && !sel.length) rows = rows.filter(function (r) { return r.cs.length; });
+    var rows = g.procs.filter(function (p) { return UI.pc.all || sel.indexOf(p.id) >= 0; }).map(function (p) { return { p: p, cs: keyFilter(controlsForProcess(p, UI.rm.latest)) }; });
+    if (UI.rm.onlyCtrl && UI.pc.all) rows = rows.filter(function (r) { return r.cs.length; });
     if (!rows.length) return;
     body += '<div class="dh">' + esc(g.domain) + '</div>';
     rows.forEach(function (r) {
@@ -848,7 +872,7 @@ function vProcCtrl() {
       body += '</div>';
     });
   });
-  if (!body) body = '<div class="card"><p class="empty">Aucun process pour ce filtre.</p></div>';
+  if (!body) body = '<div class="card"><p class="empty">' + (!UI.pc.all && !sel.length ? 'Aucun process s\u00e9lectionn\u00e9. Cochez \u00ab Tous les process \u00bb ou choisissez-en dans la liste.' : 'Aucun process pour ce filtre.') + '</p></div>';
   return h + '<p class="muted sm pcs">' + nProc + ' process · ' + nCtl + ' contrôle(s)</p>' + body;
 }
 function pi(name, val, arr) { return '<select name="' + name + '"><option value="0">—</option>' + arr.map(function (l, i) { return '<option value="' + (i + 1) + '"' + (val === i + 1 ? ' selected' : '') + '>' + (i + 1) + ' – ' + l + '</option>'; }).join('') + '</select>'; }
@@ -989,6 +1013,7 @@ document.addEventListener('click', function (e) {
   var openIds = function (list) { return list.filter(function (x) { return x.status === 'open'; }).map(function (x) { return x.id; }); };
   var H = {
     'op-print': function () { window.print(); },
+    'op-edit': function () { var a = auditById(rpInit().opAudit); if (a) opEditForm(a); },
     'fu-xls': function () { fuExport(); },
     'fc-new': function () { campForm(); }, 'fc-edit': function () { campForm(S.campaigns.find(function (c) { return c.id === FC_UI.id; })); },
     'fc-open': function () { FC_UI.id = t.dataset.id; FC_UI.aud = ''; FC_UI.st = ''; render(); }, 'fc-back': function () { FC_UI.id = ''; render(); },
@@ -997,7 +1022,6 @@ document.addEventListener('click', function (e) {
     'fc-addall': function () { fcAddMissing(); }, 'fc-xls': function () { fcExport(); },
     'bu-tab': function () { BU_UI.tab = t.dataset.k; render(); },
     'bu-new': function () { buForm(null); },
-    'bu-orph': function () { buOrphForm(); },
     'bu-all': function () { busy(buCompleteAll); },
     'bu-load': function () { var a = auditById(UI.auditId), d = Store.getAudit(a.id); var n = buLoadProgram(d); toast(n + ' contr\u00f4le(s) ajout\u00e9(s)'); render(); saveAuditSoon(); },
     'bu-edit': function () { buForm(S.buRepo.find(function (x) { return x.id === id; })); },
@@ -1007,6 +1031,7 @@ document.addEventListener('click', function (e) {
     'bu-cell': function () { var same = BU_UI.sel && BU_UI.sel.c === t.dataset.c && BU_UI.sel.b === t.dataset.b; BU_UI.sel = (t.dataset.c && !same) ? { c: t.dataset.c, b: t.dataset.b } : null; render(); },
     'op-open': function () { var rr = rpInit(); rr.tab = 'onepager'; rr.opAudit = id; go('report'); },
     'mtab': function () { UI.mtab = t.dataset.k; render(); },
+    'tview': function () { UI.tview = t.dataset.k; render(); },
     'mmode': function () { UI.mm = t.dataset.k; render(); },
     'cm-new': function () { committeeForm(); },
     'cm-edit': function () { committeeForm(clone(S.committees.find(function (x) { return x.id === id; }))); },
@@ -1014,7 +1039,8 @@ document.addEventListener('click', function (e) {
     'due-toggle': function () { UI.afdOpen = !UI.afdOpen; render(); },
     'due-clear': function () { UI.af.due = []; render(); },
     'pc-toggle': function () { UI.pc.open = !UI.pc.open; render(); },
-    'pc-clear': function () { UI.pc.sel = []; render(); },
+    'pc-clear': function () { UI.pc.sel = []; UI.pc.all = false; render(); },
+    'pc-all': function () { UI.pc.sel = []; UI.pc.all = true; render(); },
     'diag-go': function () { go('settings'); },
     'diag-run': function () {
       busy(async function () {
@@ -1080,8 +1106,6 @@ document.addEventListener('click', function (e) {
     'rm-late': function () { reminderModal(S.actions.filter(function (x) { return actionLate(x); }).map(function (x) { return x.id; })); },
     'rm-audit': function () { reminderModal(openIds(S.actions.filter(function (x) { return x.auditId === t.dataset.audit; }))); },
     'rp-png': function () { svgToPng(t.dataset.id, t.dataset.name); },
-    'rp-adddate': function () { var r = rpInit(); r.dates.push(today()); render(); },
-    'rp-deldate': function () { var r = rpInit(); r.dates.splice(+t.dataset.i, 1); render(); },
     'doc-link': function () {
       var url = prompt('Lien SharePoint du document :'); if (!url) return;
       if (!/^https:\/\//i.test(url)) { toast('Le lien doit commencer par https://'); return; }
@@ -1122,7 +1146,7 @@ document.addEventListener('click', function (e) {
 function setCtrlField(t) {
   var d = Store.getAudit(UI.auditId), c = d.controls[+t.dataset.c];
   if (t.dataset.bulink) { var rr0 = S.buRepo.find(function (x) { return x.code === t.value; }); if (rr0) buLink(c, rr0); saveAuditSoon(); return; }
-  c[t.dataset.k] = (t.dataset.k === 'existing' || t.dataset.k === 'oos') ? t.value === '1' : t.value;
+  c[t.dataset.k] = (t.dataset.k === 'existing' || t.dataset.k === 'oos' || t.dataset.k === 'key') ? t.value === '1' : t.value;
   saveAuditSoon();
 }
 // Cartographie : glisser-déposer des risques dans la grille (souris et tactile)
@@ -1185,8 +1209,9 @@ document.addEventListener('change', function (e) {
   }
   if (t.dataset.rpck) { rpInit()[t.dataset.rpck] = t.checked; return render(); }
   if (t.dataset.rpsel) { rpInit()[t.dataset.rpsel] = t.value; return render(); }
-  if (t.dataset.rpdate !== undefined) { if (t.value) { rpInit().dates[+t.dataset.rpdate] = t.value; rpInit().dates.sort(); } return render(); }
   if (t.dataset.f) { UI.f[t.dataset.f] = t.value; return render(); }
+  if (t.dataset.pcall !== undefined) { UI.pc.sel = []; UI.pc.all = t.checked; return render(); }
+  if ((t.dataset.pcsel || t.dataset.pcdom !== undefined) && UI.pc.all) { UI.pc.sel = activeProcs().map(function (x) { return x.id; }); UI.pc.all = false; }
   if (t.dataset.pcsel) { var pk = t.dataset.pcsel, pi2 = UI.pc.sel.indexOf(pk); if (t.checked && pi2 < 0) UI.pc.sel.push(pk); if (!t.checked && pi2 >= 0) UI.pc.sel.splice(pi2, 1); return render(); }
   if (t.dataset.pcdom !== undefined) {
     var g = procsByDomain(activeProcs()).find(function (x) { return x.domain === t.dataset.pcdom; });
@@ -1210,6 +1235,7 @@ document.addEventListener('change', function (e) {
     return render();
   }
   if (t.dataset.rm === 'latest') { UI.rm.latest = t.checked; return render(); }
+  if (t.dataset.rm === 'keyonly') { UI.rm.keyOnly = t.checked; return render(); }
   if (t.dataset.rm === 'onlyctrl') { UI.rm.onlyCtrl = t.checked; return render(); }
   if (t.hasAttribute('data-xlimport')) {
     var xf = t.files[0], xa = auditById(UI.auditId); t.value = '';
